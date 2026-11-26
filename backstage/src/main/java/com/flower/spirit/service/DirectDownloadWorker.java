@@ -96,7 +96,8 @@ public class DirectDownloadWorker {
 			logger.info("[DirectDownloadWorker] complete jobId={} source={}", claim.jobId(), claim.sourceType());
 		} catch (Exception error) {
 			String message = rootMessage(error);
-			String code = error.getClass().getSimpleName().toUpperCase();
+			DownloadErrorType mediaFailure = DownloadErrorType.fromMessage(message);
+			String code = mediaFailure == null ? error.getClass().getSimpleName().toUpperCase() : mediaFailure.name();
 			Instant retryAt = Instant.now().plus(Duration.ofSeconds(Math.min(300, 20L * claim.attemptCount())));
 			boolean retry = databaseWriteExecutor.execute("direct-download-fail",
 					() -> transaction.fail(claim, code, message, Instant.now(), retryAt));
