@@ -228,6 +228,10 @@ public class CollectDownloadService {
 			String code = SqliteErrors.isBusy(error) ? "SQLITE_BUSY" : "DB_WRITE_FAILED";
 			return new CollectDownloadException(code, true, root, error);
 		}
+		DownloadErrorType mediaFailure = DownloadErrorType.fromMessage(root);
+		if (mediaFailure != null) {
+			return new CollectDownloadException(mediaFailure.name(), true, root, error);
+		}
 		if (normalized.contains("work is blocked") || normalized.contains("blocked work")) {
 			return new CollectDownloadException("WORK_BLOCKED", false, root, error);
 		}

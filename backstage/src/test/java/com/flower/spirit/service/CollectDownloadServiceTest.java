@@ -131,6 +131,18 @@ class CollectDownloadServiceTest {
 	}
 
 	@Test
+	void classifiesKnownMediaTransportFailuresSeparately() {
+		when(ingestService.ingest(anyString(), anyDirectory(), eq(false), isNull(), eq(claim.metadataSnapshot())))
+			.thenThrow(new WorkMetadataValidationException("Douyin download failed",
+				new IOException("stream was reset: INTERNAL_ERROR")));
+
+		service.process(claim, NOW);
+
+		verify(transaction).retryOrFail(eq(claim), eq("HTTP2_STREAM_RESET"),
+				org.mockito.ArgumentMatchers.contains("stream was reset: INTERNAL_ERROR"), anyString(), eq(NOW));
+	}
+
+	@Test
 	void claimedListSnapshotIsPassedIntoWorkIngest() {
 		String snapshot = "{\"aweme_detail\":{\"aweme_id\":\"work-a\"}}";
 		CollectDownloadClaim snapshotClaim = new CollectDownloadClaim(1, 10, 7, "task", "douyin", "work-a",

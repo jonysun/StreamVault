@@ -131,10 +131,11 @@ class AdminTemplateScriptSanityTest {
 		String common = template("include/common.html");
 
 		assertThat(center).contains("/admin/api/download-center/summary", "/admin/api/download-center/items",
-				"/admin/api/download-center/transition", "/admin/api/download-center/history/hide",
+				"/admin/api/download-center/transition",
 				"/admin/api/setBackgroundTaskPause", "YOUTUBE_COLLECTION", "SINGLE_LINK", "COLLECT",
-				"当前任务", "历史记录", "重试所选失败任务", "刷新作者列表", "清除所选记录", "selectedKeys",
-				"allMatching", "excludedKeys", "clearSelection", "syncSelectAll");
+				"当前任务", "历史记录", "重试所选任务", "刷新作者列表", "清除所选记录", "selectedKeys",
+				"allMatching", "excludedKeys", "clearSelection", "syncSelectAll", "errorCodeFilter",
+				"UPSTREAM_CHALLENGE", "HTTP2_STREAM_RESET", "TLS_CONNECTION_CLOSED", "HIDE_HISTORY");
 		assertThat(common).contains("href=\"/admin/downloadCenter\"", "mdi mdi-download")
 				.doesNotContain("mdi-download-circle-outline");
 	}
