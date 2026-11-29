@@ -2,6 +2,7 @@ package com.flower.spirit.service;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Date;
@@ -985,9 +986,8 @@ public class AnalysisService {
 		}
 
 		String coverdir = FileUtil.generateDir(true, Global.platform.douyin.name(), true, filename, null, null);
-		// HttpUtil.downloadFileWithOkHttp(cover, coverfile,coverdir);
-		HttpUtil.downloadFileWithOkHttp(cover, coverfile, coverdir, header);
-		VideoDataEntity videoDataEntity = new VideoDataEntity(awemeId, desc, desc, platform, coverunaddr, videofile+filename + ".mp4",
+		String coverAddress = downloadDouyinCover(cover, coverfile, coverdir, coverunaddr, header);
+		VideoDataEntity videoDataEntity = new VideoDataEntity(awemeId, desc, desc, platform, coverAddress, videofile+filename + ".mp4",
 				videounrealaddr, originaladdress);
 		String secUid = map.get("sec_uid");
 		String uniqueId = map.get("unique_id");
@@ -1028,6 +1028,37 @@ public class AnalysisService {
 		authorProfileService.prepareVideoAuthorForSave(videoDataEntity);
 		videoDataDao.save(videoDataEntity);
 		logger.info("下载流程结束");
+	}
+
+	String downloadDouyinCover(String cover, String coverfile, String coverdir, String coverunaddr,
+			Map<String, String> header) {
+		if (!isHttpUrl(cover)) {
+			return null;
+		}
+		try {
+			String result = HttpUtil.downloadFileWithOkHttp(cover, coverfile, coverdir, header);
+			if ("0".equals(result)) {
+				return coverunaddr;
+			}
+			logger.warn("抖音封面下载失败，使用远程封面地址: {}", cover);
+		} catch (Exception e) {
+			logger.warn("抖音封面下载异常，使用远程封面地址: {}", cover, e);
+		}
+		return cover;
+	}
+
+	private boolean isHttpUrl(String value) {
+		if (StringUtils.isBlank(value)) {
+			return false;
+		}
+		try {
+			URI uri = URI.create(value.trim());
+			String scheme = uri.getScheme();
+			return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+					&& StringUtils.isNotBlank(uri.getHost());
+		} catch (IllegalArgumentException e) {
+			return false;
+		}
 	}
 
 	private String firstNotBlank(String first, String second) {
