@@ -135,8 +135,12 @@ public class ConfigService {
 		List<ConfigEntity> list =  configDao.findAll();
 		ConfigEntity configData = list.isEmpty() ? new ConfigEntity() : list.get(0);
 		String existingDtkApiKey = configData.getDtkApiKey();
+		String existingMcpTokenHash = configData.getMcpTokenHash();
 		String existingDouyinApiUrls = configData.getDouyinapiurls();
 		BeanUtil.copyPropertiesIgnoreCase(configEntity,configData);
+		if (configEntity.getMcpTokenHash() == null) {
+			configData.setMcpTokenHash(existingMcpTokenHash);
+		}
 		if (configEntity.getDtkApiKey() == null || configEntity.getDtkApiKey().trim().isEmpty()) {
 			configData.setDtkApiKey(existingDtkApiKey);
 		}

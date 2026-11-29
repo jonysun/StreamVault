@@ -215,6 +215,11 @@ javascript:(function(){
 > ⚠️ **注意**: 通过接口获取的视频播放链接或缩略图，访问时需追加 `?apptoken=xxxx` 参数，否则无法访问。
 
 
+## 🤖 MCP 接入
+
+后端提供 Streamable HTTP MCP 端点：`http(s)://<StreamVault 地址>/mcp`。在后台“系统配置”页生成 MCP 独立令牌；客户端请求需设置 `Authorization: Bearer <token>`。令牌只在生成/轮换时显示一次，数据库仅保存 SHA-256 摘要；撤销会立即关闭 MCP 访问。
+
+首期提供 `search_media`、`recent_processing_history` 和 `submit_download`。提交下载会触发真实网络访问和存储写入，只在用户明确要求时调用。工具响应不包含媒体源 URL 或处理日志，以减少泄露签名参数的风险。当前服务实现 MCP 2026-07-28 无状态协议；连接前请确认客户端支持该协议版本。
 ## 🙏 致谢
 
 项目参考及使用了以下优秀的开源项目：

@@ -53,9 +53,9 @@
 				</view>
 
 				<!-- 视频卡片 -->
-				<view class="video-card" v-for="(item, index) in list" :key="index" @tap="playVideo(item, index)" @click="playVideo(item, index)">
+				<view class="video-card" v-for="(item, index) in list" :key="index" @tap="playVideo(item, index)">
 					<view class="video-card-inner">
-						<view class="video-cover" @tap.stop="playVideo(item, index)" @click.stop="playVideo(item, index)" @touchstart="showPlayButton(index)" @touchend="hidePlayButton(index)">
+						<view class="video-cover" @tap.stop="playVideo(item, index)" @touchstart="showPlayButton(index)" @touchend="hidePlayButton(index)">
 							<image class="cover-image" :src="item.videocover" mode="aspectFill" lazy-load="true" @load="onImageLoad(index)" @error="onImageError(index)" v-show="!item.imageLoading && !item.imageError"></image>
 							<view class="privacy-mask" v-if="item.videoprivacy === '1'">
 								<uni-icons type="locked" size="18" color="#fff"></uni-icons>
@@ -66,7 +66,7 @@
 							<view class="image-skeleton" v-if="item.imageLoading">
 								<view class="skeleton-shimmer"></view>
 							</view>
-							<view class="play-btn" :class="{ 'show': item.showPlayBtn }" @tap.stop="playVideo(item, index)" @click.stop="playVideo(item, index)">
+							<view class="play-btn" :class="{ 'show': item.showPlayBtn }" @tap.stop="playVideo(item, index)">
 								<text class="play-icon">▶</text>
 							</view>
 						</view>
@@ -100,7 +100,7 @@
 </template>
 
 <script>
-	import { normalizeVideoPath } from '@/utils/videoUrl.js'
+	import { normalizeVideoPath, resolvePlayableSource } from '@/utils/videoUrl.js'
 
 	export default {
 		data() {
@@ -140,6 +140,19 @@
 		methods: {
 			normalizePath(rawPath,server,port,token) {
 				return normalizeVideoPath(rawPath, server, port, token);
+			},
+			normalizeVideoItem(rawItem, server, port, token) {
+				const item = Object.assign({}, rawItem || {});
+				item.videounrealaddr = this.normalizePath(item.videounrealaddr || item.mp4Url, server, port, token);
+				item.playurl = this.normalizePath(item.playurl || item.hlsUrl, server, port, token);
+				item.mp4Url = item.videounrealaddr;
+				item.hlsUrl = item.playurl;
+				item.playSrc = resolvePlayableSource(item, 'prefer_mp4');
+				item.videocover = this.normalizePath(item.videocover, server, port, token);
+				item.imageLoading = true;
+				item.imageError = false;
+				item.showPlayBtn = false;
+				return item;
 			},
 			debounceSearch() {
 				if (this.searchTimer) clearTimeout(this.searchTimer);
@@ -240,15 +253,7 @@
 						if (currentRequestId !== that.searchRequestId) return;
 						that.isLoading = false;
 						if (res.data.resCode == "000001") {
-							var content = res.data.record.content;
-							for (var i = 0; i < content.length; i++) {
-								content[i].videounrealaddr = that.normalizePath(content[i].videounrealaddr,serveraddr,serverport,servertoken);
-								content[i].videocover = that.normalizePath(content[i].videocover,serveraddr,serverport,servertoken);
-								content[i].playurl = that.normalizePath(content[i].playurl,serveraddr,serverport,servertoken);
-								content[i].imageLoading = true;
-								content[i].imageError = false;
-								content[i].showPlayBtn = false;
-							}
+							var content = res.data.record.content.map(item => that.normalizeVideoItem(item, serveraddr, serverport, servertoken));
 							that.list = content;
 							that.fetchPageNum = 2;
 						} else {
@@ -292,15 +297,7 @@
 								that.list = [];
 								uni.showToast({ icon: 'none', title: '刷新成功' });
 							}
-							var content = res.data.record.content;
-							for (var i = 0; i < content.length; i++) {
-								content[i].videounrealaddr = that.normalizePath(content[i].videounrealaddr,serveraddr,serverport,servertoken);
-								content[i].videocover = that.normalizePath(content[i].videocover,serveraddr,serverport,servertoken);
-								content[i].playurl = that.normalizePath(content[i].playurl,serveraddr,serverport,servertoken);
-								content[i].imageLoading = true;
-								content[i].imageError = false;
-								content[i].showPlayBtn = false;
-							}
+							var content = res.data.record.content.map(item => that.normalizeVideoItem(item, serveraddr, serverport, servertoken));
 							that.list = temp.concat(content);
 							that.fetchPageNum = that.fetchPageNum + 1;
 						} else {
@@ -335,13 +332,18 @@
 				const servertoken = uni.getStorageSync('servertoken') || '';
 				const normalizedMp4 = normalizeVideoPath(videoInfo.videounrealaddr, serveraddr, serverport, servertoken);
 				const normalizedHls = normalizeVideoPath(videoInfo.playurl, serveraddr, serverport, servertoken);
+				const normalizedMp4Alias = normalizeVideoPath(videoInfo.mp4Url, serveraddr, serverport, servertoken);
+				const normalizedHlsAlias = normalizeVideoPath(videoInfo.hlsUrl, serveraddr, serverport, servertoken);
 				const normalizedPlaySrc = normalizeVideoPath(videoInfo.playSrc, serveraddr, serverport, servertoken);
 				const payload = Object.assign({}, videoInfo, {
 					videounrealaddr: normalizedMp4,
 					playurl: normalizedHls,
+					mp4Url: normalizedMp4Alias,
+					hlsUrl: normalizedHlsAlias,
 					videocover: normalizeVideoPath(videoInfo.videocover, serveraddr, serverport, servertoken)
 				});
-				payload.playSrc = normalizedMp4 || normalizedHls || normalizedPlaySrc || '';
+				payload.playSrc = resolvePlayableSource(Object.assign({}, payload, { playSrc: normalizedPlaySrc }), 'prefer_mp4');
+				payload.playSrc = payload.playSrc || payload.videounrealaddr || payload.playurl || normalizedPlaySrc || '';
 				uni.navigateTo({
 					url: `/pages/video/videoPlay?videoInfo=${encodeURIComponent(JSON.stringify(payload))}`
 				});

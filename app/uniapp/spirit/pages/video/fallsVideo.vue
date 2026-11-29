@@ -8,11 +8,11 @@
 			<cover-view class="icon-btn" @tap="toggleInfoPanel">i</cover-view>
 		</cover-view>
 
-		<swiper class="video-swiper" :vertical="true" :current="swiperCurrent" @change="onSwiperChange" @animationfinish="onSwiperAnimationFinish" :duration="isRecentering ? 0 : swipeDuration" :skip-hidden-item-layout="true" :easing-function="'easeOutCubic'">
-			<swiper-item v-for="entry in feedWindow" :key="entry.key" class="swiper-cell">
+		<swiper class="video-swiper" :vertical="true" :current="swiperCurrent" @change="onSwiperChange" @animationfinish="onSwiperAnimationFinish" :duration="isRecentering ? 0 : swipeDuration" :easing-function="'easeOutCubic'">
+			<swiper-item v-for="entry in feedWindow" :key="entry.slot" class="swiper-cell">
 				<view v-if="entry.video" class="video-wrapper" @tap="onVideoTap">
 					<video
-						:id="`video-${entry.index}`"
+						:id="`video-slot-${entry.slot}`"
 						:src="getVideoSrc(entry.index, entry.video)"
 						:poster="entry.video.videocover"
 						:controls="false"
@@ -27,11 +27,11 @@
 						:codec="'hardware'"
 						:http-cache="true"
 						class="video-player"
-						@play="onVideoPlay(entry.index)"
-						@pause="onVideoPause(entry.index)"
-						@error="onVideoError(entry.index)"
-						@ended="onVideoEnded(entry.index)"
-						@timeupdate="onTimeUpdate(entry.index, $event)"
+						@play="onVideoPlay(entry.index, entry.slot)"
+						@pause="onVideoPause(entry.index, entry.slot)"
+						@error="onVideoError(entry.index, entry.slot)"
+						@ended="onVideoEnded(entry.index, entry.slot)"
+						@timeupdate="onTimeUpdate(entry.index, entry.slot, $event)"
 					></video>
 
 					<cover-view class="video-overlay">
@@ -103,11 +103,14 @@
 				currentIndex: 0,
 				swiperCurrent: 1,
 				isRecentering: false,
-				windowVersion: 0,
+				ignoreRecenteringFinish: false,
+				recenteringTimer: null,
+				recenterCallback: null,
 				activePlayingIndex: -1,
+				activePlayingSlot: -1,
 				pageNo: 0,
 				sessionRandomSeed: '',
-				requestPageSize: 50,
+				requestPageSize: 20,
 				prefetchTriggerOffset: 5,
 				prefetchCount: 6,
 				isResettingFeed: false,
@@ -132,7 +135,9 @@
 				durationSec: 0,
 				currentSec: 0,
 				bufferSec: 0,
+				lastTimeUpdateAt: 0,
 				playRequestToken: 0,
+				prefetchGeneration: 0,
 				nativeTried: false,
 				nativeActive: false,
 				nativeOpening: false,
@@ -352,14 +357,14 @@
 			},
 			pauseCurrent() {
 				this.playRequestToken++
-				const c = this.videoContexts[this.currentIndex]
+				const c = this.videoContexts[1]
 				if (c) c.pause()
 				this.isPlaying = false
 				this.manualPaused = true
 			},
 			resumeCurrent() {
 				this.playRequestToken++
-				const c = this.videoContexts[this.currentIndex]
+				const c = this.videoContexts[1]
 				if (c) c.play()
 				this.isPlaying = true
 				this.manualPaused = false
@@ -387,7 +392,7 @@
 				const ratio = ww > 0 ? (x / ww) : 0
 				const target = Math.max(0, Math.min(this.durationSec, this.durationSec * ratio))
 				this.currentSec = target
-				const c = this.videoContexts[this.currentIndex]
+				const c = this.videoContexts[1]
 				if (c) c.seek(target)
 			},
 			stepByDirection(direction) {
@@ -409,14 +414,15 @@
 			stepTo(nextIndex) {
 				const safe = Math.max(0, Math.min(this.playList.length - 1, nextIndex))
 				if (safe === this.currentIndex) return
-				const previous = this.activePlayingIndex
-				if (previous >= 0 && this.videoContexts[previous]) this.videoContexts[previous].pause()
+				this.pauseActiveSlot()
 				this.currentIndex = safe
-				this.windowVersion++
-				this.refreshFeedWindow(safe)
-				this.preparePlaybackWindow(safe)
+				if (this.playList[safe]) this.$delete(this.playList[safe], '_fallbackTried')
 				this.showControls = false
-				this.resetSwiperToCenter(() => this.playCurrent())
+				this.resetSwiperToCenter(() => {
+					this.refreshFeedWindow(safe)
+					this.preparePlaybackWindow(safe)
+					this.$nextTick(() => this.playCurrent())
+				})
 				if (this.hasMore && this.currentIndex >= this.playList.length - 1 - this.prefetchTriggerOffset) {
 					this.loadVideos()
 				}
@@ -503,11 +509,15 @@
 			},
 			refreshFeedWindow(centerIndex = this.currentIndex) {
 				const safe = Math.max(0, Math.min(this.playList.length - 1, Number(centerIndex) || 0))
-				const entries = [-1, 0, 1].map(offset => {
+				const previous = this.feedWindow || []
+				const entries = [-1, 0, 1].map((offset, slot) => {
 					const index = safe + offset
 					const video = this.playList[index] || null
+					if (previous[slot] && previous[slot].index !== index && this.videoContexts[slot]) {
+						this.videoContexts[slot].pause()
+					}
 					return {
-						key: `${this.windowVersion}:${index}`,
+						slot,
 						index,
 						video
 					}
@@ -531,12 +541,19 @@
 				this.currentIndex = 0
 				this.swiperCurrent = 1
 				this.isRecentering = false
-				this.windowVersion++
+				this.ignoreRecenteringFinish = false
+				if (this.recenteringTimer) clearTimeout(this.recenteringTimer)
+				this.recenteringTimer = null
+				this.recenterCallback = null
 				this.activePlayingIndex = -1
-				this.videoContexts = {}
+				this.activePlayingSlot = -1
+				this.videoContexts = { 0: null, 1: null, 2: null }
+				if (this.prefetchGeneration) cacheManager.cancelPrefetchGeneration(this.prefetchGeneration)
+				this.prefetchGeneration = 0
 				this.currentSec = 0
 				this.durationSec = 0
 				this.bufferSec = 0
+				this.lastTimeUpdateAt = 0
 				this.showControls = false
 				this.manualPaused = false
 				this.nativeTried = false
@@ -618,17 +635,26 @@
 				const next = Number(e && e.detail && e.detail.current)
 				if (Number.isNaN(next)) return
 				if (this.isResettingFeed) return
+				if (this.isRecentering) return
 				if (next === this.swiperCurrent) return
 				this.showControls = false
 				this.swiperCurrent = next
-				const active = this.videoContexts[this.activePlayingIndex]
-				if (active) active.pause()
+				this.pauseActiveSlot()
 				this.isPlaying = false
 			},
 			onSwiperAnimationFinish(e) {
 				if (this.isResettingFeed) return
 				const next = Number(e && e.detail && e.detail.current)
 				if (Number.isNaN(next)) return
+				if (this.ignoreRecenteringFinish) {
+					if (next === 1) {
+						if (this.recenteringTimer) clearTimeout(this.recenteringTimer)
+						this.recenteringTimer = null
+						this.ignoreRecenteringFinish = false
+						this.finishRecentering()
+					}
+					return
+				}
 				const direction = next === 0 ? -1 : next === 2 ? 1 : 0
 				if (!direction) return
 				const target = this.currentIndex + direction
@@ -636,10 +662,9 @@
 					this.resetSwiperToCenter()
 					return
 				}
+				this.pauseActiveSlot()
 				this.currentIndex = target
-				this.windowVersion++
-				this.refreshFeedWindow(target)
-				this.preparePlaybackWindow(target)
+				if (this.playList[target]) this.$delete(this.playList[target], '_fallbackTried')
 				if (this.pendingOrderMode && this.pendingOrderMode !== this.activeOrderMode) {
 					this.applyPendingOrder()
 					return
@@ -647,20 +672,37 @@
 				if (this.hasMore && this.currentIndex >= this.playList.length - 1 - this.prefetchTriggerOffset) {
 					this.loadVideos()
 				}
-				this.resetSwiperToCenter(() => this.playCurrent())
+				this.resetSwiperToCenter(() => {
+					this.refreshFeedWindow(target)
+					this.preparePlaybackWindow(target)
+					this.$nextTick(() => this.playCurrent())
+				})
 			},
 			resetSwiperToCenter(afterReset) {
+				if (this.recenteringTimer) clearTimeout(this.recenteringTimer)
 				this.isRecentering = true
+				this.ignoreRecenteringFinish = true
+				this.recenterCallback = typeof afterReset === 'function' ? afterReset : null
 				this.swiperCurrent = 1
-				this.$nextTick(() => this.$nextTick(() => {
+				this.$nextTick(() => {
 					this.isRecentering = false
-					if (typeof afterReset === 'function') afterReset()
-				}))
+				})
+				this.recenteringTimer = setTimeout(() => {
+					this.ignoreRecenteringFinish = false
+					this.recenteringTimer = null
+					this.finishRecentering()
+				}, 120)
+			},
+			finishRecentering() {
+				const callback = this.recenterCallback
+				this.recenterCallback = null
+				if (callback) callback()
 			},
 			playCurrent() {
 				const requestToken = ++this.playRequestToken
 				this.pausePrevious()
 				const idx = this.currentIndex
+				const slot = 1
 				if (idx < 0 || idx >= this.playList.length) return
 				this.preparePlaybackWindow(idx)
 				this.activePlayingIndex = idx
@@ -669,10 +711,10 @@
 				this.currentSec = 0
 				this.durationSec = 0
 				this.bufferSec = 0
+				this.activePlayingSlot = slot
 				this.switchPending[idx] = Date.now()
 				const current = this.playList[idx]
 				if (current) {
-					this.$delete(current, '_fallbackTried')
 					const playable = cacheManager.getPlayableUrl(current)
 					if (playable && playable !== current.playSrc) {
 						this.$set(current, 'playSrc', playable)
@@ -680,17 +722,20 @@
 						this.$set(current, 'playSrc', this.resolvePlayableSource(current))
 					}
 				}
-				if (!this.videoContexts[idx]) {
-					this.videoContexts[idx] = uni.createVideoContext(`video-${idx}`, this)
+				if (!this.videoContexts[slot]) {
+					this.videoContexts[slot] = uni.createVideoContext(`video-slot-${slot}`, this)
 				}
-				if (this.videoContexts[idx]) {
+				if (this.videoContexts[slot]) {
 					setTimeout(() => {
 						if (requestToken !== this.playRequestToken || idx !== this.currentIndex) return
 						this.preparePlaybackWindow(idx)
-						this.videoContexts[idx] && this.videoContexts[idx].play()
+						this.videoContexts[slot] && this.videoContexts[slot].play()
+						setTimeout(() => {
+							if (requestToken !== this.playRequestToken || idx !== this.currentIndex) return
+							this.prefetchAround(idx, requestToken)
+						}, 180)
 					}, this.playDelayMs)
 				}
-				this.prefetchAround(idx)
 				this.showControls = false
 			},
 			getVideoSrc(index, video) {
@@ -700,38 +745,50 @@
 				}
 				return ''
 			},
-			prefetchAround(idx) {
+			prefetchAround(idx, requestToken) {
+				if (requestToken && requestToken !== this.playRequestToken) return
 				const prefetchCount = Math.max(1, this.prefetchCount)
 				const queue = []
 				for (let i = idx + 1; i < Math.min(this.playList.length, idx + 1 + prefetchCount); i++) {
 					queue.push(this.playList[i])
 				}
 				if (idx - 1 >= 0) queue.push(this.playList[idx - 1])
-				cacheManager.prefetchVideos(queue)
+				if (this.prefetchGeneration) cacheManager.cancelPrefetchGeneration(this.prefetchGeneration)
+				this.prefetchGeneration = cacheManager.beginPrefetchGeneration()
+				cacheManager.prefetchVideos(queue, { generation: this.prefetchGeneration })
 			},
 			pauseAll() {
 				this.playRequestToken++
+				if (this.prefetchGeneration) cacheManager.cancelPrefetchGeneration(this.prefetchGeneration)
 				Object.keys(this.videoContexts).forEach(k => {
 					const c = this.videoContexts[k]
 					if (c) c.pause()
 				})
+				this.activePlayingSlot = -1
 				this.isPlaying = false
 			},
 			pausePrevious() {
-				const prev = this.activePlayingIndex
-				if (prev < 0 || prev === this.currentIndex) return
+				const prev = this.activePlayingSlot
+				if (prev < 0) return
 				const c = this.videoContexts[prev]
 				if (c) c.pause()
-				this.$delete(this.videoContexts, prev)
+				this.activePlayingSlot = -1
 				this.isPlaying = false
 			},
-			onVideoPlay(index) {
-				if (index !== this.currentIndex) {
-					const c = this.videoContexts[index] || uni.createVideoContext(`video-${index}`, this)
-					this.videoContexts[index] = c
+			pauseActiveSlot() {
+				const slot = this.activePlayingSlot
+				if (slot >= 0 && this.videoContexts[slot]) this.videoContexts[slot].pause()
+				this.activePlayingSlot = -1
+				this.isPlaying = false
+			},
+			onVideoPlay(index, slot) {
+				if (slot !== 1 || index !== this.currentIndex) {
+					const c = this.videoContexts[slot] || uni.createVideoContext(`video-slot-${slot}`, this)
+					this.videoContexts[slot] = c
 					if (c) c.pause()
 					return
 				}
+				this.activePlayingSlot = slot
 				this.activePlayingIndex = index
 				this.isPlaying = true
 				this.manualPaused = false
@@ -746,10 +803,11 @@
 				this.perfStats.totalMs = nextTotal
 				this.perfStats.avgMs = Math.round(nextTotal / nextSamples)
 			},
-			onVideoPause(index) {
-				if (index === this.currentIndex) this.isPlaying = false
+			onVideoPause(index, slot) {
+				if (slot === 1 && index === this.currentIndex) this.isPlaying = false
 			},
-			onVideoError(index) {
+			onVideoError(index, slot) {
+				if (slot !== 1 || index !== this.currentIndex) return
 				const item = this.playList[index]
 				if (!item) return
 				if (item._fallbackTried) {
@@ -771,15 +829,18 @@
 					this.$nextTick(() => this.playCurrent())
 				}
 			},
-			onTimeUpdate(index, e) {
-				if (index !== this.currentIndex) return
+			onTimeUpdate(index, slot, e) {
+				if (slot !== 1 || index !== this.currentIndex) return
+				const now = Date.now()
+				if (now - this.lastTimeUpdateAt < 180) return
+				this.lastTimeUpdateAt = now
 				const d = e && e.detail ? e.detail : {}
 				this.currentSec = Number(d.currentTime || 0)
 				this.durationSec = Number(d.duration || this.durationSec || 0)
 				this.bufferSec = Number(d.buffered || this.bufferSec || 0)
 			},
-			onVideoEnded(index) {
-				if (index !== this.currentIndex) return
+			onVideoEnded(index, slot) {
+				if (slot !== 1 || index !== this.currentIndex) return
 				if (this.playbackMode === 'loopone') {
 					this.resumeCurrent()
 					return
@@ -818,6 +879,9 @@
 		},
 		beforeDestroy() {
 			if (this.controlsHideTimer) clearTimeout(this.controlsHideTimer)
+			if (this.recenteringTimer) clearTimeout(this.recenteringTimer)
+			this.recenterCallback = null
+			if (this.prefetchGeneration) cacheManager.cancelPrefetchGeneration(this.prefetchGeneration)
 		}
 	}
 </script>

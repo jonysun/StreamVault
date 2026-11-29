@@ -58,22 +58,8 @@ export default {
             console.log('native video plugin unavailable or missing openFeed')
             return Promise.resolve({ ok: false, reason: 'plugin_unavailable' })
         }
-        if (typeof plugin.ping !== 'function') {
-            console.log('native video plugin missing ping')
-            return { ok: false, reason: 'ping_unavailable' }
-        }
-        const ping = await callNativeWithCallback((callback) => {
-            console.log('native video ping request')
-            return plugin.ping({}, (res) => {
-                console.log('native video ping callback', res)
-                callback(res || { ok: true })
-            })
-        }, 1200, 'native_no_callback')
-        if (!(ping && ping.ok)) {
-            console.log('native video ping failed', ping)
-            return ping || { ok: false, reason: 'ping_failed' }
-        }
         return callNativeWithCallback((callback) => {
+            console.log('native video openFeed request')
             const syncRes = plugin.openFeed(options || {}, (res) => {
                 console.log('native video open callback', res)
                 callback(res || { ok: true })
@@ -82,6 +68,6 @@ export default {
                 console.log('native video open sync result', syncRes)
             }
             return syncRes
-        }, 2000, 'native_no_callback')
+        }, 2500, 'native_open_no_callback')
     }
 }

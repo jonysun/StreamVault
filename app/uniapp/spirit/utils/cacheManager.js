@@ -2,8 +2,12 @@ const CACHE_INDEX_KEY = 'SV_VIDEO_CACHE_INDEX'
 const CACHE_SETTINGS_KEY = 'SV_CACHE_SETTINGS'
 const inflightDownloads = new Map()
 const downloadQueue = []
+const activeJobs = new Map()
 const maxConcurrentDownloads = 2
 let activeDownloads = 0
+let nextPrefetchGeneration = 1
+let nextQueueSequence = 1
+const cancelledGenerations = new Set()
 
 const DEFAULT_SETTINGS = {
 	maxCount: 10,
@@ -117,8 +121,16 @@ function getPlayableUrl(video) {
 	return item.path
 }
 
-function downloadOne(video) {
+function isGenerationCancelled(generation) {
+	return generation != null && cancelledGenerations.has(generation)
+}
+
+function downloadOne(video, generation, onTask) {
 	return new Promise(async (resolve) => {
+		if (isGenerationCancelled(generation)) {
+			resolve(false)
+			return
+		}
 		const settings = readSettings()
 		if (!settings.enabled) {
 			resolve(false)
@@ -129,7 +141,7 @@ function downloadOne(video) {
 			return
 		}
 		const allowed = await checkNetworkAllowed(settings)
-		if (!allowed) {
+		if (!allowed || isGenerationCancelled(generation)) {
 			resolve(false)
 			return
 		}
@@ -147,12 +159,12 @@ function downloadOne(video) {
 		}
 
 		const remote = video.playSrc || video.playurl || video.videounrealaddr
-		if (!remote) {
+		if (!remote || /\.m3u8(?:\?|$)/i.test(remote)) {
 			resolve(false)
 			return
 		}
 
-		uni.downloadFile({
+		const task = uni.downloadFile({
 			url: remote,
 			success: (res) => {
 				if (res.statusCode !== 200 || !res.tempFilePath) {
@@ -178,19 +190,48 @@ function downloadOne(video) {
 			},
 			fail: () => resolve(false)
 		})
+		if (typeof onTask === 'function') onTask(task)
 	})
 }
 
-function prefetchOne(video) {
+function beginPrefetchGeneration() {
+	const generation = nextPrefetchGeneration++
+	return generation
+}
+
+function cancelPrefetchGeneration(generation) {
+	if (generation == null) return
+	cancelledGenerations.add(generation)
+	for (let i = downloadQueue.length - 1; i >= 0; i--) {
+		if (downloadQueue[i].generation !== generation) continue
+		const job = downloadQueue.splice(i, 1)[0]
+		job.resolve(false)
+		inflightDownloads.delete(job.key)
+	}
+	activeJobs.forEach((job) => {
+		if (job.generation !== generation || !job.task || typeof job.task.abort !== 'function') return
+		if (inflightDownloads.get(job.key) === job.promise) inflightDownloads.delete(job.key)
+		job.task.abort()
+	})
+	if (cancelledGenerations.size > 32) {
+		const oldest = cancelledGenerations.values().next().value
+		cancelledGenerations.delete(oldest)
+	}
+}
+
+function prefetchOne(video, options = {}) {
 	const key = getCacheKey(video)
-	if (!key) return downloadOne(video)
+	const generation = options.generation == null ? null : options.generation
+	const priority = Number(options.priority || 0)
+	if (!key) return downloadOne(video, generation)
 	if (inflightDownloads.has(key)) return inflightDownloads.get(key)
 	let resolveTask
 	const task = new Promise(resolve => {
 		resolveTask = resolve
 	})
 	inflightDownloads.set(key, task)
-	downloadQueue.push({ key, video, resolve: resolveTask })
+	downloadQueue.push({ key, video, resolve: resolveTask, promise: task, generation, priority, sequence: nextQueueSequence++ })
+	downloadQueue.sort((a, b) => a.priority - b.priority || a.sequence - b.sequence)
 	pumpDownloadQueue()
 	return task
 }
@@ -199,32 +240,36 @@ function pumpDownloadQueue() {
 	while (activeDownloads < maxConcurrentDownloads && downloadQueue.length > 0) {
 		const job = downloadQueue.shift()
 		activeDownloads += 1
-		downloadOne(job.video).then((result) => {
+		activeJobs.set(job.key, job)
+		downloadOne(job.video, job.generation, (task) => { job.task = task }).then((result) => {
 			job.resolve(result)
 		}, () => {
 			job.resolve(false)
 		}).then(() => {
-			inflightDownloads.delete(job.key)
+			if (inflightDownloads.get(job.key) === job.promise) inflightDownloads.delete(job.key)
+			activeJobs.delete(job.key)
 			activeDownloads -= 1
 			pumpDownloadQueue()
 		})
 	}
 }
 
-async function prefetchVideos(videos) {
+async function prefetchVideos(videos, options = {}) {
 	if (!videos || videos.length === 0) return
 	const settings = readSettings()
 	const prefetchCount = Math.max(1, Math.min(12, parseInt(settings.feedPrefetchCount || 6, 10)))
+	const generation = options.generation == null ? beginPrefetchGeneration() : options.generation
+	if (isGenerationCancelled(generation)) return
 	const tasks = videos.slice(0, prefetchCount)
 	// 下一条优先
 	// eslint-disable-next-line no-await-in-loop
-	await prefetchOne(tasks[0])
+	await prefetchOne(tasks[0], { generation, priority: 0 })
 	const rest = tasks.slice(1)
-	const concurrency = 2
-	for (let i = 0; i < rest.length; i += concurrency) {
-		const chunk = rest.slice(i, i + concurrency)
-		// eslint-disable-next-line no-await-in-loop
-		await Promise.all(chunk.map(v => prefetchOne(v)))
+	for (let i = 0; i < rest.length; i++) {
+		if (isGenerationCancelled(generation)) return
+		// Keep the later entries queued behind the next video while allowing
+		// the global pump to enforce the download concurrency limit.
+		prefetchOne(rest[i], { generation, priority: 10 + i })
 	}
 }
 
@@ -250,6 +295,8 @@ function getStats() {
 export default {
 	readSettings,
 	writeSettings,
+	beginPrefetchGeneration,
+	cancelPrefetchGeneration,
 	getPlayableUrl,
 	prefetchOne,
 	prefetchVideos,

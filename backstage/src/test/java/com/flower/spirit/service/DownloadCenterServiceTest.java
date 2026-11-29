@@ -169,7 +169,7 @@ class DownloadCenterServiceTest {
 		createSchema(jdbc);
 		jdbc.update("INSERT INTO biz_collect_data(id,taskname) VALUES(4,'Favorite author')");
 		jdbc.update("INSERT INTO biz_collect_run(id,collect_task_id) VALUES(9,4)");
-		insertCollectionFailure(jdbc, 91, "NETWORK_IO", "media response was an upstream challenge host=sf6-cdn-tos.doujinst…");
+		insertCollectionFailure(jdbc, 91, "NETWORK_IO", "media response was an upstream challenge host=sf6-cdn-tos.douyinst…");
 		insertCollectionFailure(jdbc, 92, "NETWORK_IO", "stream was reset: INTERNAL_ERROR");
 		insertDirectFailure(jdbc, 20, "SSLException", "SSL peer shut down incorrectly");
 		insertDirectFailure(jdbc, 21, "UPSTREAM_CHALLENGE", null);
@@ -183,7 +183,6 @@ class DownloadCenterServiceTest {
 		assertThat(service.matchingRecordKeys("history", "ALL", "FAILED", null, "TLS_CONNECTION_CLOSED"))
 				.containsExactly("DIRECT:20");
 	}
-
 	@Test
 	void canMarkConfirmedCollectionFailuresOrHideOnlyFilteredHistory() throws Exception {
 		JdbcTemplate jdbc = jdbcTemplate();

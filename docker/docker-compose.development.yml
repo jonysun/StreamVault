@@ -1,0 +1,4 @@
+services:
+  stream-vault:
+    environment:
+      LOGGING_LEVEL_ROOT: DEBUG

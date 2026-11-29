@@ -120,17 +120,19 @@
 				const serveraddr = uni.getStorageSync('serveraddr') || '';
 				const serverport = uni.getStorageSync('serverport') || '';
 				const servertoken = uni.getStorageSync('servertoken') || '';
-				info.videounrealaddr = normalizeVideoPath(info.videounrealaddr, serveraddr, serverport, servertoken);
-				info.playurl = normalizeVideoPath(info.playurl, serveraddr, serverport, servertoken);
+				info.videounrealaddr = normalizeVideoPath(info.videounrealaddr || info.mp4Url, serveraddr, serverport, servertoken);
+				info.playurl = normalizeVideoPath(info.playurl || info.hlsUrl, serveraddr, serverport, servertoken);
+				info.mp4Url = info.videounrealaddr || normalizeVideoPath(info.mp4Url, serveraddr, serverport, servertoken);
+				info.hlsUrl = info.playurl || normalizeVideoPath(info.hlsUrl, serveraddr, serverport, servertoken);
 				const normalizedPlaySrc = normalizeVideoPath(info.playSrc, serveraddr, serverport, servertoken);
-				info.playSrc = info.videounrealaddr || info.playurl || normalizedPlaySrc || '';
+				info.playSrc = resolvePlayableSource(Object.assign({}, info, { playSrc: normalizedPlaySrc }), 'prefer_mp4');
 				info.videocover = normalizeVideoPath(info.videocover, serveraddr, serverport, servertoken);
 				return info;
 			},
 			handleVideoError(err) {
 				console.log('video play error', err, this.playSrc);
 				if (!this.fallbackTried) {
-					const fallback = [this.videoInfo.videounrealaddr, this.videoInfo.playurl, this.videoInfo.playSrc]
+					const fallback = [this.videoInfo.playurl, this.videoInfo.hlsUrl, this.videoInfo.videounrealaddr, this.videoInfo.mp4Url, this.videoInfo.playSrc]
 						.map(url => String(url || '').trim())
 						.find(url => url && url !== this.playSrc)
 					if (fallback) {

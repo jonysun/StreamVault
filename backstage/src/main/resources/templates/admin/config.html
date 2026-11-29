@@ -144,6 +144,14 @@
                                     <input class="form-control" type="text" id="readonlytoken" name="readonlytoken" placeholder="不能提交单链接只能访问" th:value="${config.readonlytoken}">
                                 </div>
                                 <div class="form-group">
+                                    <label>MCP 服务（Streamable HTTP）</label>
+                                    <p class="help-block">连接地址：/mcp。独立令牌只在生成/轮换时显示一次，客户端须使用 Authorization: Bearer &lt;token&gt;；请通过 HTTPS 或可信内网使用。</p>
+                                    <button class="btn btn-default" type="button" id="mcpTokenStatus">检查令牌状态</button>
+                                    <button class="btn btn-primary" type="button" id="rotateMcpToken">生成/轮换令牌</button>
+                                    <button class="btn btn-danger" type="button" id="revokeMcpToken">撤销令牌</button>
+                                    <div id="mcpTokenResult" style="display:none;margin-top:8px;word-break:break-all;"></div>
+                                </div>
+                                <div class="form-group">
                                     <label>开启提交记录</label>
                                     <select id="openprocesshistory" class="form-control openprocesshistory" name="openprocesshistory">
                                         <option value="0" th:selected="${config.openprocesshistory} eq '0'">否</option>
@@ -738,9 +746,35 @@
         checkCookies();
         getNotifyConfig();
         initHiddenPlatforms();
+        initMcpTokenControls();
     })
 
     // 初始化隐藏平台复选框
+    function initMcpTokenControls() {
+        $('#mcpTokenStatus').on('click', function() {
+            $.get('/admin/api/mcp/token', function(data) {
+                layer.msg(data.record && data.record.configured ? 'MCP 令牌已配置' : 'MCP 令牌尚未配置');
+            });
+        });
+        $('#rotateMcpToken').on('click', function() {
+            layer.confirm('轮换后旧令牌将立即失效。请确认没有客户端仍依赖旧令牌。', function(index) {
+                layer.close(index);
+                $.post('/admin/api/mcp/token/rotate', function(data) {
+                    if (data.resCode !== '000001') { layer.alert(data.message); return; }
+                    $('#mcpTokenResult').text('请立即复制并妥善保存（仅显示本次）：' + data.record.token).show();
+                });
+            });
+        });
+        $('#revokeMcpToken').on('click', function() {
+            layer.confirm('撤销后所有 MCP 客户端将无法连接，仍可重新生成令牌。', function(index) {
+                layer.close(index);
+                $.post('/admin/api/mcp/token/revoke', function(data) {
+                    $('#mcpTokenResult').hide().text('');
+                    layer.msg(data.message);
+                });
+            });
+        });
+    }
     function initHiddenPlatforms() {
         var hiddenPlatformsValue = $('#hiddenplatforms').val() || '';
         var hiddenPlatformsArray = hiddenPlatformsValue ? hiddenPlatformsValue.split(',') : [];

@@ -17,23 +17,22 @@ public class StreamVaultNativeVideoModule extends UniModule {
     private static final String TAG = "StreamVault-NativeVideo";
 
     @UniJSMethod(uiThread = true)
-    public JSONObject ping(JSONObject options, UniJSCallback callback) {
+    public void ping(JSONObject options, UniJSCallback callback) {
         JSONObject result = new JSONObject();
         Context context = getContext();
         if (context == null) {
             result.put("ok", false);
             result.put("reason", "context_unavailable");
             invoke(callback, result);
-            return result;
+            return;
         }
         result.put("ok", true);
         Toast.makeText(context, "native ping", Toast.LENGTH_SHORT).show();
         invoke(callback, result);
-        return result;
     }
 
     @UniJSMethod(uiThread = true)
-    public JSONObject openFeed(JSONObject options, UniJSCallback callback) {
+    public void openFeed(JSONObject options, UniJSCallback callback) {
         JSONObject result = new JSONObject();
         try {
             Context context = getContext();
@@ -42,13 +41,13 @@ public class StreamVaultNativeVideoModule extends UniModule {
                 result.put("ok", false);
                 result.put("reason", "activity_unavailable");
                 invoke(callback, result);
-                return result;
+                return;
             }
             if (!NativeFeedLaunchOptions.hasLaunchData(options)) {
                 result.put("ok", false);
                 result.put("reason", "empty_videos");
                 invoke(callback, result);
-                return result;
+                return;
             }
             Intent intent = new Intent(activity, NativeVideoFeedActivity.class);
             intent.putExtra("options", options == null ? "{}" : options.toJSONString());
@@ -56,13 +55,11 @@ public class StreamVaultNativeVideoModule extends UniModule {
             activity.startActivity(intent);
             result.put("ok", true);
             invoke(callback, result);
-            return result;
         } catch (Exception e) {
             Log.e(TAG, "openFeed failed", e);
             result.put("ok", false);
             result.put("reason", "open_failed");
             invoke(callback, result);
-            return result;
         }
     }
 

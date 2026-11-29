@@ -1,0 +1,1 @@
+ALTER TABLE biz_config ADD COLUMN IF NOT EXISTS mcp_token_hash VARCHAR(64);

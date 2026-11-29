@@ -32,6 +32,9 @@ public class ConfigEntity implements Serializable {
 	private String apptoken;
 	
 	private String readonlytoken;
+
+	@Column(name = "mcp_token_hash", length = 64)
+	private String mcpTokenHash;
 	
 	private String ipauth;
 	
@@ -219,6 +222,14 @@ public class ConfigEntity implements Serializable {
 
 	public void setUseragent(String useragent) {
 		this.useragent = useragent;
+	}
+
+	public String getMcpTokenHash() {
+		return mcpTokenHash;
+	}
+
+	public void setMcpTokenHash(String mcpTokenHash) {
+		this.mcpTokenHash = mcpTokenHash;
 	}
 
 	public String getReadonlytoken() {

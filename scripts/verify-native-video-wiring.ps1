@@ -40,8 +40,8 @@ function Find-JavaTool($Name) {
 }
 
 Assert-Contains $bridge 'openNativeVideoFeed\s*\(' 'nativeVideoBridge.js must expose openNativeVideoFeed(options).'
-Assert-Contains $bridge 'plugin\.ping\s*\(\s*\{\s*\}' 'nativeVideoBridge.js must call native ping with an options object before openFeed.'
-Assert-Contains $bridge 'native_no_callback' 'nativeVideoBridge.js must not assume success when native callback is absent.'
+Assert-Contains $bridge 'plugin\.openFeed\s*\(\s*options' 'nativeVideoBridge.js must call native openFeed with the feed options.'
+Assert-Contains $bridge 'native_open_no_callback' 'nativeVideoBridge.js must not assume success when native callback is absent.'
 Assert-Contains $videolist 'navigateToVideo\(item\)' 'videolist.vue item taps must use the normal videoPlay fallback path.'
 Assert-Contains $videolist 'playSrc\s*=\s*payload\.playSrc\s*\|\|\s*payload\.videounrealaddr\s*\|\|\s*payload\.playurl' 'videolist.vue fallback payload must include playSrc.'
 Assert-NotContains $videolist 'nativeVideoBridge' 'videolist.vue must not use native playback for single item taps.'
@@ -50,6 +50,10 @@ Assert-NotContains $videolist '原生测试' 'videolist.vue must not expose nati
 Assert-Contains $fallsVideo 'nativeVideoBridge\.openNativeVideoFeed\s*\(' 'fallsVideo.vue must call nativeVideoBridge.openNativeVideoFeed(options).'
 Assert-Contains $fallsVideo 'SV_NATIVE_FEED_MANUAL' 'fallsVideo.vue must expose the temporary manual native diagnostic entry.'
 Assert-Contains $fallsVideo 'SV_NATIVE_FEED_CALL' 'fallsVideo.vue must show a diagnostic before calling native from feed.'
+Assert-Contains $fallsVideo ':key="entry\.slot"' 'fallsVideo.vue swiper items must use stable physical slot keys.'
+Assert-NotContains $fallsVideo 'windowVersion' 'fallsVideo.vue must not rebuild the feed window with a version key.'
+Assert-NotContains $fallsVideo 'skip-hidden-item-layout' 'fallsVideo.vue must not skip hidden swiper item layout on App-Plus.'
+Assert-NotContains $videolist '@click=.*playVideo' 'videolist.vue must not bind duplicate click navigation handlers.'
 Assert-Contains $module 'public\s+void\s+ping\s*\(\s*JSONObject\s+options\s*,\s*UniJSCallback\s+callback\s*\)' 'StreamVaultNativeVideoModule must expose ping(JSONObject options, UniJSCallback callback).'
 Assert-Contains $module 'public\s+void\s+openFeed\s*\(\s*JSONObject\s+options\s*,\s*UniJSCallback\s+callback\s*\)' 'StreamVaultNativeVideoModule openFeed must be callback-only void.'
 
@@ -67,6 +71,12 @@ if (Test-Path $aar) {
         }
         if ($javap -match 'mUniSDKInstance:Lio/dcloud/feature/uniapp/common/UniSDKInstance;') {
             throw 'AAR must not reference mUniSDKInstance with io.dcloud.feature.uniapp.common.UniSDKInstance.'
+        }
+        if ($javap -notmatch 'public void ping\(com\.alibaba\.fastjson\.JSONObject, io\.dcloud\.feature\.uniapp\.bridge\.UniJSCallback\)') {
+            throw 'AAR must expose ping(JSONObject options, UniJSCallback callback) as void.'
+        }
+        if ($javap -notmatch 'public void openFeed\(com\.alibaba\.fastjson\.JSONObject, io\.dcloud\.feature\.uniapp\.bridge\.UniJSCallback\)') {
+            throw 'AAR must expose openFeed(JSONObject options, UniJSCallback callback) as void.'
         }
     } finally {
         Pop-Location

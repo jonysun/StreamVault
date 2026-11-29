@@ -676,4 +676,3 @@ public class DouyinPlatformAdapter implements PlatformWorkAdapter {
 		Path download(WorkMediaResource source, Path destination, String cookie) throws IOException;
 	}
 }
-

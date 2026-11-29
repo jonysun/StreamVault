@@ -2,6 +2,7 @@ package com.flower.spirit.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -157,7 +158,7 @@ class CollectPipelineIntegrationTest {
 	@SuppressWarnings("unchecked")
 	private WorkIngestService fakeIngestService(JdbcTemplate jdbc, Map<String, Integer> attempts) {
 		WorkIngestService service = mock(WorkIngestService.class);
-		when(service.ingest(anyString(), any(Function.class), eq(false), isNull(), anyString())).thenAnswer(invocation -> {
+		when(service.ingest(anyString(), any(Function.class), anyBoolean(), isNull(), anyString())).thenAnswer(invocation -> {
 			String source = invocation.getArgument(0);
 			String workId = source.substring(source.lastIndexOf('/') + 1);
 			int attempt = attempts.merge(workId, 1, Integer::sum);

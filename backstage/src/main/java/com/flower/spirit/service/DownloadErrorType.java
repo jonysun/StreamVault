@@ -15,7 +15,7 @@ public enum DownloadErrorType {
 		this.predicate = predicate;
 	}
 
-	/** Classifies only the known media and transport failure signatures. */
+	/** Classifies only the known failure signatures; null means use the broader fallback category. */
 	public static DownloadErrorType fromMessage(String message) {
 		if (message == null) return null;
 		String normalized = message.toLowerCase(java.util.Locale.ROOT);
@@ -24,7 +24,6 @@ public enum DownloadErrorType {
 		if (normalized.contains("ssl peer shut down incorrectly")) return TLS_CONNECTION_CLOSED;
 		return null;
 	}
-
 	/** Column names are supplied by the application's fixed SQL branches. */
 	public String sql(String codeColumn, String messageColumn) {
 		return "(" + predicate.formatted(codeColumn, "LOWER(COALESCE(" + messageColumn + ",''))") + ")";
