@@ -1,27 +1,40 @@
 package com.flower.spirit.web.mcp;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flower.spirit.common.AjaxEntity;
 import com.flower.spirit.config.Global;
 import com.flower.spirit.dto.AdminMediaFeedItem;
 import com.flower.spirit.dto.MediaFeedCursorPage;
 import com.flower.spirit.dto.MediaFeedRequest;
+import com.flower.spirit.entity.CollectDataEntity;
 import com.flower.spirit.entity.ProcessHistoryEntity;
 import com.flower.spirit.service.AnalysisService;
+import com.flower.spirit.service.CollectDataService;
+import com.flower.spirit.service.CollectEnqueueResult;
+import com.flower.spirit.service.CollectEnqueueService;
 import com.flower.spirit.service.DirectDownloadSource;
 import com.flower.spirit.service.MediaFeedService;
 import com.flower.spirit.service.ProcessHistoryService;
+import com.flower.spirit.task.QuartzTaskService;
 
 import io.modelcontextprotocol.modern.McpSchema.CallToolResult;
 import io.modelcontextprotocol.modern.McpSchema.TextContent;
@@ -35,6 +48,18 @@ import io.modelcontextprotocol.modern.server.feature.ToolsPage;
 @Component
 public class StreamVaultMcpTools implements McpSyncToolRepository {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(StreamVaultMcpTools.class);
+    private static final Pattern DOUYIN_PROFILE_PATH = Pattern.compile("/user/(MS4[A-Za-z0-9_-]{1,248})");
+    private static final Map<String, Object> DOUYIN_AUTHOR_PROPERTIES = Map.of(
+            "profileUrl", Map.of("type", "string", "maxLength", 2048,
+                    "description", "Full HTTPS Douyin author profile URL: https://www.douyin.com/user/<secUid>."),
+            "taskName", Map.of("type", "string", "minLength", 1, "maxLength", 100,
+                    "description", "Optional task name. Defaults to 抖音作者 <secUid>."),
+            "initialFetchLimit", Map.of("type", "integer", "minimum", 1, "maximum", 100, "default", 20,
+                    "description", "Maximum number of works selected in the first fetch."),
+            "monitor", Map.of("type", "boolean", "default", false,
+                    "description", "Enable recurring fetches on the global collection schedule."));
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Autowired
@@ -45,6 +70,15 @@ public class StreamVaultMcpTools implements McpSyncToolRepository {
 
     @Autowired
     private AnalysisService analysisService;
+
+    @Autowired
+    private CollectDataService collectDataService;
+
+    @Autowired
+    private CollectEnqueueService collectEnqueueService;
+
+    @Autowired
+    private QuartzTaskService quartzTaskService;
 
     private final McpSyncTool searchMedia = McpSyncTool.of(
             Tool.builder("search_media", schema(
@@ -134,9 +168,134 @@ public class StreamVaultMcpTools implements McpSyncToolRepository {
                 }
             });
 
+    private final McpSyncTool submitDouyinAuthor = McpSyncTool.of(
+            Tool.builder("submit_douyin_author", schema(DOUYIN_AUTHOR_PROPERTIES, List.of("profileUrl")))
+                    .description("Create a Douyin author works collection and queue the first fetch. Existing collections are returned without changes. This has external network and storage side effects. Call only when explicitly requested by the user.")
+                    .build(),
+            (context, request) -> submitDouyinAuthor(request.arguments()));
+
+    private McpSyncResponse submitDouyinAuthor(Map<String, Object> arguments) {
+        if (arguments == null || !(arguments.get("profileUrl") instanceof String profileUrl)
+                || !DOUYIN_AUTHOR_PROPERTIES.keySet().containsAll(arguments.keySet())
+                || arguments.values().stream().anyMatch(value -> value == null)) {
+            return errorResponse("INVALID_ARGUMENT", "Provide profileUrl and only documented, non-null arguments.");
+        }
+        String authorUid = douyinAuthorUid(profileUrl);
+        if (authorUid == null) {
+            return errorResponse("INVALID_PROFILE_URL", "profileUrl must be a full HTTPS Douyin author profile URL without modal_id.");
+        }
+        String defaultName = "抖音作者 " + authorUid;
+        Object rawName = arguments.getOrDefault("taskName", defaultName.substring(0, Math.min(100, defaultName.length())));
+        String taskName = rawName instanceof String name ? name.strip() : "";
+        if (taskName.isEmpty() || taskName.codePointCount(0, taskName.length()) > 100) {
+            return errorResponse("INVALID_ARGUMENT", "taskName must contain 1–100 characters after trimming.");
+        }
+        int fetchLimit = positiveFetchLimit(arguments.getOrDefault("initialFetchLimit", 20));
+        if (fetchLimit < 1 || fetchLimit > 100) {
+            return errorResponse("INVALID_ARGUMENT", "initialFetchLimit must be an integer from 1 to 100.");
+        }
+        if (!(arguments.getOrDefault("monitor", false) instanceof Boolean monitor)) {
+            return errorResponse("INVALID_ARGUMENT", "monitor must be a boolean.");
+        }
+
+        CollectDataEntity task = new CollectDataEntity();
+        task.setPlatform("抖音");
+        task.setOriginaladdress("post" + authorUid);
+        task.setTaskname(taskName);
+        task.setOmaxcur(fetchLimit);
+        task.setMonitoring(monitor ? "Y" : "N");
+
+        AjaxEntity result;
+        try {
+            result = collectDataService.saveCollectData(task, false);
+        } catch (RuntimeException error) {
+            LOGGER.error("Unable to save Douyin author collection", error);
+            return errorResponse("CREATE_FAILED", "Unable to save the author collection task.");
+        }
+        if (result == null || !(result.getRecord() instanceof CollectDataEntity saved) || saved.getId() == null) {
+            return errorResponse("CREATE_FAILED", "Unable to save the author collection task.");
+        }
+        if (Global.ajax_uri_error.equals(result.getResCode())) {
+            return douyinAuthorResponse(saved, authorUid, "ALREADY_EXISTS", null, null);
+        }
+        if (!Global.ajax_success.equals(result.getResCode())) {
+            return errorResponse("CREATE_FAILED", "Unable to save the author collection task.");
+        }
+
+        String status = "ENQUEUE_FAILED";
+        Long runId = null;
+        try {
+            CollectEnqueueResult enqueue = collectEnqueueService.enqueueManual(saved.getId());
+            runId = enqueue.runId();
+            if (enqueue.skippedPaused()) {
+                status = "COLLECT_PAUSED";
+            } else if (enqueue.jobId() != null) {
+                status = "QUEUED";
+            }
+        } catch (RuntimeException error) {
+            LOGGER.error("Unable to queue Douyin author collection taskId={}", saved.getId(), error);
+        }
+        String monitorStatus = "OFF";
+        if (monitor) {
+            monitorStatus = quartzTaskService.scheduleTask(saved) ? "SCHEDULED" : "SCHEDULE_FAILED";
+        }
+        return douyinAuthorResponse(saved, authorUid, status, monitorStatus, runId);
+    }
+
+    private McpSyncResponse douyinAuthorResponse(CollectDataEntity task, String authorUid,
+            String status, String monitorStatus, Long runId) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("taskId", task.getId());
+        result.put("platformKey", "douyin");
+        result.put("authorUid", authorUid);
+        result.put("taskName", task.getTaskname());
+        result.put("initialFetchLimit", task.getOmaxcur());
+        result.put("monitor", "Y".equalsIgnoreCase(task.getMonitoring()));
+        result.put("monitorStatus", monitorStatus);
+        result.put("status", status);
+        result.put("runId", runId == null ? null : runId.toString());
+        return response(result);
+    }
+
+    private static String douyinAuthorUid(String profileUrl) {
+        if (profileUrl.length() > 2048) return null;
+        try {
+            URI uri = URI.create(profileUrl);
+            String authority = uri.getRawAuthority();
+            if (!"https".equalsIgnoreCase(uri.getScheme())
+                    || !("www.douyin.com".equalsIgnoreCase(authority) || "douyin.com".equalsIgnoreCase(authority))) {
+                return null;
+            }
+            var match = DOUYIN_PROFILE_PATH.matcher(uri.getRawPath());
+            if (!match.matches()) return null;
+            String query = uri.getRawQuery();
+            if (query != null) {
+                for (String parameter : query.split("&")) {
+                    String key = parameter.split("=", 2)[0];
+                    if ("modal_id".equalsIgnoreCase(URLDecoder.decode(key, StandardCharsets.UTF_8))) {
+                        return null;
+                    }
+                }
+            }
+            return match.group(1);
+        } catch (IllegalArgumentException error) {
+            return null;
+        }
+    }
+
+    private static int positiveFetchLimit(Object value) {
+        if (!(value instanceof Number number)) return -1;
+        try {
+            return new BigDecimal(number.toString()).intValueExact();
+        } catch (NumberFormatException | ArithmeticException error) {
+            return -1;
+        }
+    }
+
     @Override
     public ToolsPage list(McpRequestContext context, String cursor) {
-        return ToolsPage.of(List.of(searchMedia.definition(), recentHistory.definition(), submitDownload.definition()));
+        return ToolsPage.of(List.of(searchMedia.definition(), recentHistory.definition(), submitDownload.definition(),
+                submitDouyinAuthor.definition()));
     }
 
     @Override
@@ -145,6 +304,7 @@ public class StreamVaultMcpTools implements McpSyncToolRepository {
             case "search_media" -> searchMedia;
             case "recent_processing_history" -> recentHistory;
             case "submit_download" -> submitDownload;
+            case "submit_douyin_author" -> submitDouyinAuthor;
             default -> null;
         };
     }
@@ -160,9 +320,17 @@ public class StreamVaultMcpTools implements McpSyncToolRepository {
     }
 
     private McpSyncResponse errorResponse(String message) {
+        return errorResponse(Map.of("ok", false, "error", message));
+    }
+
+    private McpSyncResponse errorResponse(String code, String message) {
+        return errorResponse(Map.of("ok", false, "errorCode", code, "error", message));
+    }
+
+    private McpSyncResponse errorResponse(Map<String, Object> result) {
         try {
             return McpSyncResponse.result(CallToolResult.builder()
-                    .addContent(TextContent.builder(objectMapper.writeValueAsString(Map.of("ok", false, "error", message))).build())
+                    .addContent(TextContent.builder(objectMapper.writeValueAsString(result)).build())
                     .isError(true)
                     .build());
         } catch (JsonProcessingException error) {

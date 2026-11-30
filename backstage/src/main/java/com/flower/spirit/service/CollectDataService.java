@@ -21,7 +21,6 @@ import java.io.File;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import jakarta.persistence.criteria.Predicate;
-import jakarta.transaction.Transactional;
 import org.quartz.JobDataMap;
 import org.quartz.JobExecutionContext;
 import org.quartz.SchedulerException;
@@ -38,8 +37,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.flower.spirit.common.AjaxEntity;
@@ -187,8 +186,31 @@ public class CollectDataService {
 	@Value("${streamvault.collect.backfill-verify-interval-hours:24}")
 	private long backfillVerifyIntervalHours;
 	
-    @Transactional
-	public synchronized AjaxEntity saveCollectData(CollectDataEntity entity) {
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	public AjaxEntity saveCollectData(CollectDataEntity entity) {
+		return saveCollectData(entity, true);
+	}
+
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	public AjaxEntity saveCollectData(CollectDataEntity entity, boolean registerSchedule) {
+		AjaxEntity result = persistCollectData(entity);
+		if (Global.ajax_success.equals(result.getResCode())) {
+			CollectDataEntity saved = (CollectDataEntity) result.getRecord();
+			if (registerSchedule) {
+				quartzTaskService.scheduleTask(saved);
+			}
+			try {
+				dtkAdminWatchlistService.enqueueNewAuthor(saved);
+			} catch (RuntimeException e) {
+				logger.error("[CollectTask] DTK sync submission failed taskId={}", saved.getId(), e);
+			}
+		}
+		return result;
+	}
+
+	// Hibernate allocates the task ID in a separate transaction. Keeping the lookup outside the
+	// insert transaction avoids a stale SQLite read snapshot. The lock covers the repository commit.
+	private synchronized AjaxEntity persistCollectData(CollectDataEntity entity) {
 		if (entity == null) {
 			return new AjaxEntity(Global.ajax_uri_error, "收藏任务不能为空", null);
 		}
@@ -211,18 +233,7 @@ public class CollectDataService {
 			entity.setTaskenabled("Y");
 		}
 		CollectDataEntity saved = collectdDataDao.save(entity);
-		quartzTaskService.scheduleTask(entity);
-		if (TransactionSynchronizationManager.isSynchronizationActive()) {
-			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-				@Override
-				public void afterCommit() {
-					dtkAdminWatchlistService.enqueueNewAuthor(saved);
-				}
-			});
-		} else {
-			dtkAdminWatchlistService.enqueueNewAuthor(saved);
-		}
-		return new AjaxEntity(Global.ajax_success, "任务创建成功", entity);
+		return new AjaxEntity(Global.ajax_success, "任务创建成功", saved);
 	}
 
 	private void initializeBackfillDefaults(CollectDataEntity entity) {

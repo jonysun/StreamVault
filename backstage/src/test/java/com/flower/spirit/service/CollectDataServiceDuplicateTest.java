@@ -2,6 +2,8 @@ package com.flower.spirit.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,11 +32,15 @@ class CollectDataServiceDuplicateTest {
 	@Mock
 	private QuartzTaskService quartzTaskService;
 
+	@Mock
+	private DtkAdminWatchlistService dtkAdminWatchlistService;
+
 	private CollectDataService service;
 
 	@BeforeEach
 	void setUp() {
 		service = new CollectDataService();
+		ReflectionTestUtils.setField(service, "dtkAdminWatchlistService", dtkAdminWatchlistService);
 		ReflectionTestUtils.setField(service, "collectdDataDao", collectdDataDao);
 		ReflectionTestUtils.setField(service, "quartzTaskService", quartzTaskService);
 	}
@@ -84,6 +90,25 @@ class CollectDataServiceDuplicateTest {
 		assertThat(requested.getBackfillCleanPasses()).isZero();
 		verify(collectdDataDao).save(requested);
 		verify(quartzTaskService).scheduleTask(requested);
+	}
+
+	@Test
+	void savesWithoutSchedulingAndDoesNotTreatDtkFailureAsCreateFailure() {
+		CollectDataEntity requested = task("抖音", "postMS4wLjAB-new", "新任务");
+		when(collectdDataDao.save(requested)).thenAnswer(invocation -> {
+			requested.setId(14);
+			return requested;
+		});
+		doThrow(new IllegalStateException("DTK unavailable")).when(dtkAdminWatchlistService).enqueueNewAuthor(requested);
+
+		AjaxEntity result = service.saveCollectData(requested, false);
+
+		assertThat(result.getResCode()).isEqualTo(Global.ajax_success);
+		assertThat(result.getRecord()).isSameAs(requested);
+		verify(quartzTaskService, never()).scheduleTask(any());
+		var order = inOrder(collectdDataDao, dtkAdminWatchlistService);
+		order.verify(collectdDataDao).save(requested);
+		order.verify(dtkAdminWatchlistService).enqueueNewAuthor(requested);
 	}
 
 	private CollectDataEntity task(String platform, String address, String name) {

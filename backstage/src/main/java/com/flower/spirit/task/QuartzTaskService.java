@@ -61,12 +61,13 @@ public class QuartzTaskService {
      * 添加或更新收藏夹任务
      * 
      * @param task 收藏夹任务实体
+     * @return 是否成功注册调度
      */
-    public void scheduleTask(CollectDataEntity task) {
+    public boolean scheduleTask(CollectDataEntity task) {
         try {
             if ("N".equalsIgnoreCase(task.getTaskenabled())) {
                 logger.info("任务已暂停，跳过调度注册：{}", task.getId());
-                return;
+                return false;
             }
             String jobName = "job-" + task.getId();
             String groupName = "collect";
@@ -93,8 +94,10 @@ public class QuartzTaskService {
                     .build();
 
             scheduler.scheduleJob(jobDetail, trigger);
+            return true;
         } catch (Exception e) {
             logger.error("调度任务失败：{}", task.getTaskname(), e);
+            return false;
         }
     }
 
