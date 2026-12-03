@@ -202,8 +202,11 @@ export default {
 
     // 获取完整的媒体URL
     const getFullMediaUrl = (url) => {
-      if (!url || !settings.serverUrl) return ''
-      return `${settings.serverUrl}${url}?apptoken=${settings.token}`
+      if (!url) return ''
+      if (/^https?:\/\//i.test(url)) return url
+      if (!settings.serverUrl) return ''
+      const separator = url.includes('?') ? '&' : '?'
+      return `${settings.serverUrl}${url}${separator}apptoken=${encodeURIComponent(settings.token || '')}`
     }
 
     // 获取平台对应的标签类型

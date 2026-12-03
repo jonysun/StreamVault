@@ -315,18 +315,17 @@ public class DouyinPlatformAdapter implements PlatformWorkAdapter {
 					WorkMediaResource cover = downloadCover(metadata, coverUrl, request, cookie, downloaded.size());
 					downloaded.add(cover);
 				} catch (IOException error) {
-					if (reportRisk(cookie, error.getMessage())) {
-						throw new DouyinGlobalCooldownException(
-								riskFailureMessage(error.getMessage(), "cover download"),
-								cookieService.douyinGlobalRiskCooldownRetryAt(Duration.ofSeconds(5)));
-					}
 					if (isStaleMediaError(error)) {
 						WorkMediaResource refreshedCover = retryCoverFromFreshDetail(metadata, request, cookie,
 								downloaded.size(), error);
 						if (refreshedCover != null) downloaded.add(refreshedCover);
+					} else if (reportRisk(cookie, error.getMessage())) {
+						throw new DouyinGlobalCooldownException(
+								riskFailureMessage(error.getMessage(), "cover download"),
+								cookieService.douyinGlobalRiskCooldownRetryAt(Duration.ofSeconds(5)));
 					} else {
 						logger.warn("[DouyinMedia] cover download failed workId={} category=non-stale",
-							metadata.getWorkId());
+								metadata.getWorkId());
 					}
 				}
 			}
@@ -336,11 +335,12 @@ public class DouyinPlatformAdapter implements PlatformWorkAdapter {
 
 	private WorkMediaResource downloadCover(WorkMetadata metadata, String coverUrl, WorkDownloadRequest request,
 			String cookie, int order) throws IOException {
-		WorkMediaResource source = resource(order, WorkMediaResource.Type.IMAGE, coverUrl, "jpg");
-		Path destination = request.getOutputDirectory().resolve(safeName(metadata.getWorkId()) + ".jpg");
+		String extension = imageExtension(coverUrl);
+		WorkMediaResource source = resource(order, WorkMediaResource.Type.IMAGE, coverUrl, extension);
+		Path destination = request.getOutputDirectory().resolve(safeName(metadata.getWorkId()) + "." + extension);
 		logResourceDiagnostic(metadata, source);
 		Path local = gateway.download(source, destination, cookie);
-		return new WorkMediaResource(order, WorkMediaResource.Type.IMAGE, coverUrl, local, "jpg",
+		return new WorkMediaResource(order, WorkMediaResource.Type.IMAGE, coverUrl, local, extension,
 				source.getRequestHeaders());
 	}
 
@@ -719,8 +719,20 @@ public class DouyinPlatformAdapter implements PlatformWorkAdapter {
 	}
 
 	private String imageExtension(String url) {
-		String lower = url == null ? "" : url.toLowerCase(java.util.Locale.ROOT);
-		return lower.contains(".png") ? "png" : "jpg";
+		String path;
+		try {
+			path = URI.create(url).getPath();
+		} catch (RuntimeException error) {
+			path = url;
+		}
+		String lower = path == null ? "" : path.toLowerCase(java.util.Locale.ROOT);
+		int dot = lower.lastIndexOf('.');
+		if (dot < 0) return "jpg";
+		String extension = lower.substring(dot + 1);
+		return switch (extension) {
+			case "jpeg", "jpg", "png", "webp", "gif" -> extension;
+			default -> "jpg";
+		};
 	}
 
 	private String safeName(String value) {

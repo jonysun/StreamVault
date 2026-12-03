@@ -68,19 +68,19 @@ class DouyinPlatformAdapterTest {
 		String dtkSnapshot = "{\"aweme_detail\":{\"aweme_id\":\"7300000000000000001\","
 				+ "\"desc\":\"DTK video\",\"video\":{\"play_addr\":{\"url_list\":["
 				+ "\"https://media.example/dtk-video.mp4\"]}},\"cover\":["
-				+ "\"https://media.example/dtk-cover.jpg\"]}}";
+				+ "\"https://media.example/dtk-cover.webp?image=1\"]}}";
 		TestContext context = context(dtkSnapshot,
 				"https://www.douyin.com/video/7300000000000000001");
 
 		WorkMetadata metadata = context.adapter.parse(new WorkParseRequest("input",
 				"https://www.douyin.com/video/7300000000000000001", false));
-		assertThat(metadata.getCoverUrl()).isEqualTo("https://media.example/dtk-cover.jpg");
+		assertThat(metadata.getCoverUrl()).isEqualTo("https://media.example/dtk-cover.webp?image=1");
 
 		DownloadResult result = context.adapter.download(metadata, new WorkDownloadRequest(tempDir, false));
 		assertThat(result.getMediaResources()).extracting(WorkMediaResource::getType)
 				.containsExactly(WorkMediaResource.Type.VIDEO, WorkMediaResource.Type.IMAGE);
 		assertThat(result.getMediaResources()).extracting(item -> item.getLocalPath().getFileName().toString())
-				.containsExactly("7300000000000000001-index-0.mp4", "7300000000000000001.jpg");
+				.containsExactly("7300000000000000001-index-0.mp4", "7300000000000000001.webp");
 	}
 
 	@Test
@@ -95,6 +95,7 @@ class DouyinPlatformAdapterTest {
 		when(cookies.hasConfiguredDouyinCookie()).thenReturn(true);
 		when(cookies.currentDouyinCookie("single_work_parse")).thenReturn("cookie-value");
 		when(cookies.currentDouyinCookie("single_work_download")).thenReturn("cookie-value");
+		when(cookies.isRiskSignal("HTTP 403")).thenReturn(true);
 		int[] fetchCalls = { 0 };
 		FakeGateway gateway = new FakeGateway(initial, "https://www.douyin.com/video/7300000000000000001") {
 			@Override public String fetch(String workId, String cookie) {
@@ -104,7 +105,7 @@ class DouyinPlatformAdapterTest {
 
 			@Override public Path download(WorkMediaResource source, Path destination, String cookie) throws IOException {
 				if (source.getType() == WorkMediaResource.Type.IMAGE
-						&& source.getSourceUrl().contains("old-cover")) throw new IOException("HTTP 404");
+						&& source.getSourceUrl().contains("old-cover")) throw new IOException("HTTP 403");
 				return super.download(source, destination, cookie);
 			}
 		};
@@ -120,6 +121,7 @@ class DouyinPlatformAdapterTest {
 				.containsExactly("7300000000000000001-index-0.mp4", "7300000000000000001.jpg");
 		assertThat(Files.readString(tempDir.resolve("7300000000000000001-index-0.mp4"))).isEqualTo("VIDEO");
 		assertThat(Files.readString(tempDir.resolve("7300000000000000001.jpg"))).isEqualTo("IMAGE");
+		verify(cookies, never()).reportRisk(any(), any(), any());
 	}
 
 	@Test
