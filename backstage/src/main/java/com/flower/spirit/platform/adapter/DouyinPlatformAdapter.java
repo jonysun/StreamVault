@@ -304,27 +304,107 @@ public class DouyinPlatformAdapter implements PlatformWorkAdapter {
 			downloaded.add(new WorkMediaResource(source.getOrder(), source.getType(), source.getSourceUrl(),
 				local, extension, source.getRequestHeaders()));
 		}
-		if (metadata.getContentType() == WorkContentType.VIDEO && metadata.getCoverUrl() != null
-				&& !metadata.getCoverUrl().isBlank()) {
-			try {
-				WorkMediaResource coverSource = resource(downloaded.size(), WorkMediaResource.Type.IMAGE,
-						metadata.getCoverUrl(), "jpg");
-				Path cover = request.getOutputDirectory().resolve(safeName(metadata.getWorkId()) + ".jpg");
-				logResourceDiagnostic(metadata, coverSource);
-				Path local = gateway.download(coverSource, cover, cookie);
-				downloaded.add(new WorkMediaResource(coverSource.getOrder(), WorkMediaResource.Type.IMAGE,
-						metadata.getCoverUrl(), local, "jpg", coverSource.getRequestHeaders()));
-			} catch (IOException error) {
-				if (isHttp404(error)) {
-					logger.info("[DouyinMedia] cover URL unavailable workId={} status=404", metadata.getWorkId());
-				} else if (reportRisk(cookie, error.getMessage())) {
-					throw new DouyinGlobalCooldownException(
-							riskFailureMessage(error.getMessage(), "cover download"),
-							cookieService.douyinGlobalRiskCooldownRetryAt(Duration.ofSeconds(5)));
+		if (metadata.getContentType() == WorkContentType.VIDEO) {
+			String coverUrl = metadata.getCoverUrl();
+			if (sourceUrlIsBlank(coverUrl)) {
+				WorkMediaResource refreshedCover = retryCoverFromFreshDetail(metadata, request, cookie,
+						downloaded.size(), null);
+				if (refreshedCover != null) downloaded.add(refreshedCover);
+			} else {
+				try {
+					WorkMediaResource cover = downloadCover(metadata, coverUrl, request, cookie, downloaded.size());
+					downloaded.add(cover);
+				} catch (IOException error) {
+					if (reportRisk(cookie, error.getMessage())) {
+						throw new DouyinGlobalCooldownException(
+								riskFailureMessage(error.getMessage(), "cover download"),
+								cookieService.douyinGlobalRiskCooldownRetryAt(Duration.ofSeconds(5)));
+					}
+					if (isStaleMediaError(error)) {
+						WorkMediaResource refreshedCover = retryCoverFromFreshDetail(metadata, request, cookie,
+								downloaded.size(), error);
+						if (refreshedCover != null) downloaded.add(refreshedCover);
+					} else {
+						logger.warn("[DouyinMedia] cover download failed workId={} category=non-stale",
+							metadata.getWorkId());
+					}
 				}
 			}
 		}
 		return downloaded;
+	}
+
+	private WorkMediaResource downloadCover(WorkMetadata metadata, String coverUrl, WorkDownloadRequest request,
+			String cookie, int order) throws IOException {
+		WorkMediaResource source = resource(order, WorkMediaResource.Type.IMAGE, coverUrl, "jpg");
+		Path destination = request.getOutputDirectory().resolve(safeName(metadata.getWorkId()) + ".jpg");
+		logResourceDiagnostic(metadata, source);
+		Path local = gateway.download(source, destination, cookie);
+		return new WorkMediaResource(order, WorkMediaResource.Type.IMAGE, coverUrl, local, "jpg",
+				source.getRequestHeaders());
+	}
+
+	private WorkMediaResource retryCoverFromFreshDetail(WorkMetadata metadata, WorkDownloadRequest request,
+			String cookie, int order, IOException firstError) {
+		try {
+			String freshRaw;
+			boolean useDtk = dataProviderService != null && (dataProviderService.isDtkOnly()
+					|| (dataProviderService.isAuto() && !cookieService.hasConfiguredDouyinCookie()));
+			if (useDtk) {
+				if (!com.flower.spirit.config.Global.dtkDetailRefreshEnabled) return null;
+				freshRaw = dataProviderService.current().fetchWorkData(metadata.getWorkId());
+			} else {
+				try {
+					freshRaw = gateway.fetch(metadata.getWorkId(), cookie);
+				} catch (IOException f2Error) {
+					if (dataProviderService == null || !dataProviderService.isAuto()) throw f2Error;
+					freshRaw = dataProviderService.fetchDtkWorkData(metadata.getWorkId());
+				} catch (RuntimeException f2Error) {
+					if (!dataProviderService.isAuto() || !dataProviderService.shouldFailover(f2Error)) throw f2Error;
+					freshRaw = dataProviderService.fetchDtkWorkData(metadata.getWorkId());
+				}
+			}
+			WorkMetadata refreshed = parseRaw(freshRaw, metadata.getWorkId(), metadata.getOriginalAddress(),
+					metadata.getSourceUrl());
+			if (!metadata.getWorkId().equals(refreshed.getWorkId())
+					|| refreshed.getContentType() != WorkContentType.VIDEO) {
+				logger.warn("[DouyinMedia] refreshed cover identity/type mismatch workId={}", metadata.getWorkId());
+				return null;
+			}
+			String freshCoverUrl = refreshed.getCoverUrl();
+			if (sourceUrlIsBlank(freshCoverUrl)
+					|| (!sourceUrlIsBlank(metadata.getCoverUrl()) && freshCoverUrl.equals(metadata.getCoverUrl()))) {
+				logger.warn("[DouyinMedia] no replacement cover URL workId={} refreshReason={}", metadata.getWorkId(),
+						firstError == null ? "missing-initial-url" : "stale-initial-url");
+				return null;
+			}
+			try {
+				WorkMediaResource cover = downloadCover(refreshed, freshCoverUrl, request, cookie, order);
+				logger.info("[DouyinMedia] refreshed cover downloaded workId={}", metadata.getWorkId());
+				return cover;
+			} catch (IOException retryError) {
+				if (reportRisk(cookie, retryError.getMessage())) {
+					throw new DouyinGlobalCooldownException(
+							riskFailureMessage(retryError.getMessage(), "cover download"),
+							cookieService.douyinGlobalRiskCooldownRetryAt(Duration.ofSeconds(5)));
+				}
+				logger.warn("[DouyinMedia] refreshed cover download failed workId={} category={}", metadata.getWorkId(),
+						isStaleMediaError(retryError) ? "stale-url" : "request-failed");
+				return null;
+			}
+		} catch (IOException refreshError) {
+			if (reportRisk(cookie, refreshError.getMessage())) {
+				throw new DouyinGlobalCooldownException(
+						riskFailureMessage(refreshError.getMessage(), "cover refresh"),
+							cookieService.douyinGlobalRiskCooldownRetryAt(Duration.ofSeconds(5)));
+			}
+			logger.warn("[DouyinMedia] cover refresh failed workId={} category=request-failed", metadata.getWorkId());
+			return null;
+		} catch (RuntimeException refreshError) {
+			if (refreshError instanceof DouyinGlobalCooldownException cooldown) throw cooldown;
+			logger.warn("[DouyinMedia] cover refresh failed workId={} category=provider-error", metadata.getWorkId());
+			return null;
+		}
 	}
 
 	private boolean sourceUrlIsBlank(String value) {

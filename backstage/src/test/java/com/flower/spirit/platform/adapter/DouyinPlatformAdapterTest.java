@@ -84,6 +84,75 @@ class DouyinPlatformAdapterTest {
 	}
 
 	@Test
+	void refreshesOnlyTheCoverWhenTheOriginalCoverUrlIsStale() throws Exception {
+		String initial = "{\"aweme_detail\":{\"aweme_id\":\"7300000000000000001\","
+				+ "\"video\":{\"play_addr\":{\"url_list\":[\"https://media.example/video.mp4\"]},"
+				+ "\"cover\":{\"url_list\":[\"https://media.example/old-cover.jpg\"]}}}}";
+		String refreshed = "{\"aweme_detail\":{\"aweme_id\":\"7300000000000000001\","
+				+ "\"video\":{\"play_addr\":{\"url_list\":[\"https://media.example/video.mp4\"]},"
+				+ "\"cover\":{\"url_list\":[\"https://media.example/new-cover.jpg\"]}}}}";
+		PlatformCookieService cookies = mock(PlatformCookieService.class);
+		when(cookies.hasConfiguredDouyinCookie()).thenReturn(true);
+		when(cookies.currentDouyinCookie("single_work_parse")).thenReturn("cookie-value");
+		when(cookies.currentDouyinCookie("single_work_download")).thenReturn("cookie-value");
+		int[] fetchCalls = { 0 };
+		FakeGateway gateway = new FakeGateway(initial, "https://www.douyin.com/video/7300000000000000001") {
+			@Override public String fetch(String workId, String cookie) {
+				fetchCalls[0]++;
+				return fetchCalls[0] == 1 ? initial : refreshed;
+			}
+
+			@Override public Path download(WorkMediaResource source, Path destination, String cookie) throws IOException {
+				if (source.getType() == WorkMediaResource.Type.IMAGE
+						&& source.getSourceUrl().contains("old-cover")) throw new IOException("HTTP 404");
+				return super.download(source, destination, cookie);
+			}
+		};
+		DouyinPlatformAdapter adapter = new DouyinPlatformAdapter(new PlatformResolver(), cookies, gateway);
+		WorkMetadata metadata = adapter.parse(new WorkParseRequest("collection item",
+				"https://www.douyin.com/video/7300000000000000001", false));
+
+		DownloadResult result = adapter.download(metadata, new WorkDownloadRequest(tempDir, false));
+
+		assertThat(fetchCalls[0]).isEqualTo(2);
+		assertThat(gateway.downloadCalls).isEqualTo(3);
+		assertThat(result.getMediaResources()).extracting(item -> item.getLocalPath().getFileName().toString())
+				.containsExactly("7300000000000000001-index-0.mp4", "7300000000000000001.jpg");
+		assertThat(Files.readString(tempDir.resolve("7300000000000000001-index-0.mp4"))).isEqualTo("VIDEO");
+		assertThat(Files.readString(tempDir.resolve("7300000000000000001.jpg"))).isEqualTo("IMAGE");
+	}
+
+	@Test
+	void refreshesMissingCoverUrlWithoutRedownloadingVideo() throws Exception {
+		String initial = "{\"aweme_detail\":{\"aweme_id\":\"7300000000000000001\","
+				+ "\"video\":{\"play_addr\":{\"url_list\":[\"https://media.example/video.mp4\"]}}}}";
+		String refreshed = "{\"aweme_detail\":{\"aweme_id\":\"7300000000000000001\","
+				+ "\"video\":{\"play_addr\":{\"url_list\":[\"https://media.example/video.mp4\"]},"
+				+ "\"cover\":{\"url_list\":[\"https://media.example/fresh-cover.jpg\"]}}}}";
+		PlatformCookieService cookies = mock(PlatformCookieService.class);
+		when(cookies.hasConfiguredDouyinCookie()).thenReturn(true);
+		when(cookies.currentDouyinCookie("single_work_parse")).thenReturn("cookie-value");
+		when(cookies.currentDouyinCookie("single_work_download")).thenReturn("cookie-value");
+		int[] fetchCalls = { 0 };
+		FakeGateway gateway = new FakeGateway(initial, "https://www.douyin.com/video/7300000000000000001") {
+			@Override public String fetch(String workId, String cookie) {
+				fetchCalls[0]++;
+				return fetchCalls[0] == 1 ? initial : refreshed;
+			}
+		};
+		DouyinPlatformAdapter adapter = new DouyinPlatformAdapter(new PlatformResolver(), cookies, gateway);
+		WorkMetadata metadata = adapter.parse(new WorkParseRequest("collection item",
+				"https://www.douyin.com/video/7300000000000000001", false));
+
+		DownloadResult result = adapter.download(metadata, new WorkDownloadRequest(tempDir, false));
+
+		assertThat(fetchCalls[0]).isEqualTo(2);
+		assertThat(gateway.downloadCalls).isEqualTo(2);
+		assertThat(result.getMediaResources()).extracting(item -> item.getLocalPath().getFileName().toString())
+				.containsExactly("7300000000000000001-index-0.mp4", "7300000000000000001.jpg");
+	}
+
+	@Test
 	void refreshesWorkDetailWhenVideoAddressReturnsAnImage() throws Exception {
 		String refreshed = "{\"aweme_detail\":{\"aweme_id\":\"7300000000000000001\","
 				+ "\"video\":{\"play_addr\":{\"url_list\":[\"https://media.example/refreshed.mp4\"]},"
