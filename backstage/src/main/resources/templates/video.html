@@ -1791,7 +1791,17 @@
 
         // URL添加apptoken（用于缩略图和视频地址）
         function addAppTokenToUrl(url) {
+            if (!url) {
+                return '';
+            }
             if (serverToken) {
+                try {
+                    if (new URL(url, window.location.href).origin !== window.location.origin) {
+                        return url;
+                    }
+                } catch (error) {
+                    return url;
+                }
                 const separator = url.includes('?') ? '&' : '?';
                 return `${url}${separator}apptoken=${encodeURIComponent(serverToken)}`;
             }

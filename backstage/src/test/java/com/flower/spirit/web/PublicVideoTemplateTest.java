@@ -21,6 +21,15 @@ class PublicVideoTemplateTest {
 				.contains("formData.append('video', video.sourceUrl)");
 	}
 
+	@Test
+	void appTokenHelperHandlesMissingCoverUrl() throws IOException {
+		assertThat(template()).contains("function addAppTokenToUrl(url) {")
+				.contains("if (!url) {")
+				.contains("return '';")
+				.contains("new URL(url, window.location.href).origin !== window.location.origin")
+				.contains("return url;");
+	}
+
 	private String template() throws IOException {
 		try (var input = getClass().getResourceAsStream("/templates/video.html")) {
 			if (input == null) throw new IOException("video template not found");
