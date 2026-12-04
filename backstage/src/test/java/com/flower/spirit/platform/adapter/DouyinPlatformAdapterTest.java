@@ -116,7 +116,7 @@ class DouyinPlatformAdapterTest {
 		DownloadResult result = adapter.download(metadata, new WorkDownloadRequest(tempDir, false));
 
 		assertThat(fetchCalls[0]).isEqualTo(2);
-		assertThat(gateway.downloadCalls).isEqualTo(3);
+		assertThat(gateway.downloadCalls).isEqualTo(2);
 		assertThat(result.getMediaResources()).extracting(item -> item.getLocalPath().getFileName().toString())
 				.containsExactly("7300000000000000001-index-0.mp4", "7300000000000000001.jpg");
 		assertThat(Files.readString(tempDir.resolve("7300000000000000001-index-0.mp4"))).isEqualTo("VIDEO");

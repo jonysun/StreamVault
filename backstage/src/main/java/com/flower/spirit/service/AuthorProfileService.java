@@ -986,6 +986,19 @@ public class AuthorProfileService {
 		}
 	}
 
+	public String resolveDouyinDisplayName(String secUid) {
+		AuthorProfileEntity stored = findCanonicalDouyinProfile(secUid);
+		if (stored != null && hasText(stored.getDisplayname())) {
+			return stored.getDisplayname();
+		}
+		JSONObject profile = douyinProfileGateway.fetchProfileUser(secUid);
+		if (profile == null) {
+			return null;
+		}
+		String profileUid = profile.getString("sec_uid");
+		return hasText(profileUid) && !secUid.equals(profileUid) ? null : profile.getString("nickname");
+	}
+
 	private AuthorProfileEntity findCanonicalDouyinProfile(String canonicalUid) {
 		Optional<AuthorProfileEntity> byKey = firstProfile(
 				authorProfileDao.findAllByPlatformkeyAndAuthoruidOrderByUpdatetimeDescIdDesc("douyin", canonicalUid));

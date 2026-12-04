@@ -28,6 +28,7 @@ import com.flower.spirit.dto.MediaFeedRequest;
 import com.flower.spirit.entity.CollectDataEntity;
 import com.flower.spirit.entity.ProcessHistoryEntity;
 import com.flower.spirit.service.AnalysisService;
+import com.flower.spirit.service.AuthorProfileService;
 import com.flower.spirit.service.CollectDataService;
 import com.flower.spirit.service.CollectEnqueueResult;
 import com.flower.spirit.service.CollectEnqueueService;
@@ -50,15 +51,16 @@ public class StreamVaultMcpTools implements McpSyncToolRepository {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(StreamVaultMcpTools.class);
     private static final Pattern DOUYIN_PROFILE_PATH = Pattern.compile("/user/(MS4[A-Za-z0-9_-]{1,248})");
+    private static final boolean DEFAULT_DOUYIN_AUTHOR_MONITOR = true;
     private static final Map<String, Object> DOUYIN_AUTHOR_PROPERTIES = Map.of(
             "profileUrl", Map.of("type", "string", "maxLength", 2048,
                     "description", "Full HTTPS Douyin author profile URL: https://www.douyin.com/user/<secUid>."),
             "taskName", Map.of("type", "string", "minLength", 1, "maxLength", 100,
-                    "description", "Optional task name. Defaults to 抖音作者 <secUid>."),
+                    "description", "Optional task name. Defaults to the Douyin nickname followed by 的作品, or 抖音作者的作品 when unavailable."),
             "initialFetchLimit", Map.of("type", "integer", "minimum", 1, "maximum", 100, "default", 20,
                     "description", "Maximum number of works selected in the first fetch."),
-            "monitor", Map.of("type", "boolean", "default", false,
-                    "description", "Enable recurring fetches on the global collection schedule."));
+            "monitor", Map.of("type", "boolean", "default", DEFAULT_DOUYIN_AUTHOR_MONITOR,
+                    "description", "Defaults to true, enabling recurring fetches on the global collection schedule. Pass false for the initial fetch only."));
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -73,6 +75,9 @@ public class StreamVaultMcpTools implements McpSyncToolRepository {
 
     @Autowired
     private CollectDataService collectDataService;
+
+    @Autowired
+    private AuthorProfileService authorProfileService;
 
     @Autowired
     private CollectEnqueueService collectEnqueueService;
@@ -184,29 +189,37 @@ public class StreamVaultMcpTools implements McpSyncToolRepository {
         if (authorUid == null) {
             return errorResponse("INVALID_PROFILE_URL", "profileUrl must be a full HTTPS Douyin author profile URL without modal_id.");
         }
-        String defaultName = "抖音作者 " + authorUid;
-        Object rawName = arguments.getOrDefault("taskName", defaultName.substring(0, Math.min(100, defaultName.length())));
-        String taskName = rawName instanceof String name ? name.strip() : "";
-        if (taskName.isEmpty() || taskName.codePointCount(0, taskName.length()) > 100) {
+        Object rawName = arguments.get("taskName");
+        String taskName = rawName instanceof String name ? name.strip() : null;
+        if (rawName != null && (taskName == null || taskName.isEmpty()
+                || taskName.codePointCount(0, taskName.length()) > 100)) {
             return errorResponse("INVALID_ARGUMENT", "taskName must contain 1–100 characters after trimming.");
         }
         int fetchLimit = positiveFetchLimit(arguments.getOrDefault("initialFetchLimit", 20));
         if (fetchLimit < 1 || fetchLimit > 100) {
             return errorResponse("INVALID_ARGUMENT", "initialFetchLimit must be an integer from 1 to 100.");
         }
-        if (!(arguments.getOrDefault("monitor", false) instanceof Boolean monitor)) {
+        if (!(arguments.getOrDefault("monitor", DEFAULT_DOUYIN_AUTHOR_MONITOR) instanceof Boolean monitor)) {
             return errorResponse("INVALID_ARGUMENT", "monitor must be a boolean.");
         }
 
         CollectDataEntity task = new CollectDataEntity();
         task.setPlatform("抖音");
         task.setOriginaladdress("post" + authorUid);
-        task.setTaskname(taskName);
         task.setOmaxcur(fetchLimit);
         task.setMonitoring(monitor ? "Y" : "N");
 
         AjaxEntity result;
         try {
+            if (taskName == null) {
+                CollectDataEntity existing = collectDataService.findDuplicateCollectTask(
+                        task.getPlatform(), task.getOriginaladdress());
+                if (existing != null) {
+                    return douyinAuthorResponse(existing, authorUid, "ALREADY_EXISTS", null, null);
+                }
+                taskName = resolveDouyinTaskName(authorUid);
+            }
+            task.setTaskname(taskName);
             result = collectDataService.saveCollectData(task, false);
         } catch (RuntimeException error) {
             LOGGER.error("Unable to save Douyin author collection", error);
@@ -240,6 +253,29 @@ public class StreamVaultMcpTools implements McpSyncToolRepository {
             monitorStatus = quartzTaskService.scheduleTask(saved) ? "SCHEDULED" : "SCHEDULE_FAILED";
         }
         return douyinAuthorResponse(saved, authorUid, status, monitorStatus, runId);
+    }
+
+    private String resolveDouyinTaskName(String authorUid) {
+        try {
+            String nickname = authorProfileService.resolveDouyinDisplayName(authorUid);
+            if (nickname != null) {
+                // The collection worker also uses the task name as a directory component.
+                String name = nickname.strip().replaceAll("[\\\\/:*?\"<>|\\p{Cc}]", "_");
+                int end = name.offsetByCodePoints(0, Math.min(96, name.codePointCount(0, name.length())));
+                // Reserve space for 的作品 and leave room for the task ID and extension in the fetch snapshot filename.
+                while (name.substring(0, end).getBytes(StandardCharsets.UTF_8).length > 218) {
+                    end = name.offsetByCodePoints(end, -1);
+                }
+                name = name.substring(0, end).replaceAll("[.\\p{javaWhitespace}]+$", "");
+                if (!name.isEmpty() && !name.matches("(?i)(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\\..*)?")) {
+                    return name + "的作品";
+                }
+            }
+        } catch (RuntimeException error) {
+            LOGGER.debug("Unable to resolve Douyin author collection name ({})", error.getClass().getSimpleName());
+        }
+        String fallback = "抖音作者的作品";
+        return fallback.substring(0, Math.min(100, fallback.length()));
     }
 
     private McpSyncResponse douyinAuthorResponse(CollectDataEntity task, String authorUid,

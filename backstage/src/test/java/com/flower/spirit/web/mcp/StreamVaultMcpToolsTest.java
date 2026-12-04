@@ -3,6 +3,7 @@ package com.flower.spirit.web.mcp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -29,6 +30,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flower.spirit.common.AjaxEntity;
 import com.flower.spirit.config.Global;
 import com.flower.spirit.entity.CollectDataEntity;
+import com.flower.spirit.service.AuthorProfileService;
 import com.flower.spirit.service.CollectDataService;
 import com.flower.spirit.service.CollectEnqueueResult;
 import com.flower.spirit.service.CollectEnqueueService;
@@ -50,6 +52,7 @@ class StreamVaultMcpToolsTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Mock private CollectDataService collectDataService;
+    @Mock private AuthorProfileService authorProfileService;
     @Mock private CollectEnqueueService collectEnqueueService;
     @Mock private QuartzTaskService quartzTaskService;
     @InjectMocks private StreamVaultMcpTools tools;
@@ -67,11 +70,14 @@ class StreamVaultMcpToolsTest {
     }
 
     @Test
-    void registersAuthorToolAndQueuesOneFetchByDefault() throws Exception {
+    void registersAuthorToolAndSchedulesMonitoringByDefault() throws Exception {
         var definition = tools.find(null, TOOL).definition();
         assertThat(tools.list(null, null).tools()).contains(definition);
         assertThat(definition.inputSchema()).containsEntry("required", List.of("profileUrl"))
                 .containsEntry("additionalProperties", false);
+        var properties = (Map<?, ?>) definition.inputSchema().get("properties");
+        assertThat(((Map<?, ?>) properties.get("monitor")).get("default")).isEqualTo(true);
+        when(quartzTaskService.scheduleTask(any())).thenReturn(true);
         mockSuccessfulSave();
         when(collectEnqueueService.enqueueManual(123)).thenReturn(
                 new CollectEnqueueResult(456L, 789L, CollectRunState.QUEUED, true, false));
@@ -80,9 +86,25 @@ class StreamVaultMcpToolsTest {
 
         assertThat(response).isEqualTo(JSON.readTree("""
                 {"taskId":123,"platformKey":"douyin","authorUid":"MS4wLjAB-example",
-                 "taskName":"抖音作者 MS4wLjAB-example","initialFetchLimit":20,"monitor":false,
-                 "monitorStatus":"OFF","status":"QUEUED","runId":"456"}
+                 "taskName":"抖音作者的作品","initialFetchLimit":20,"monitor":true,
+                 "monitorStatus":"SCHEDULED","status":"QUEUED","runId":"456"}
                 """));
+        verify(quartzTaskService).scheduleTask(argThat(task -> "Y".equals(task.getMonitoring())));
+    }
+
+    @Test
+    void usesNicknameAsTaskNameAndSanitizesPathCharacters() throws Exception {
+        mockSuccessfulSave();
+        when(authorProfileService.resolveDouyinDisplayName(UID)).thenReturn("  作者/旅行\\<记录>  ");
+        when(collectEnqueueService.enqueueManual(123)).thenReturn(
+                new CollectEnqueueResult(456L, 789L, CollectRunState.QUEUED, true, false));
+
+        JsonNode response = success(Map.of("profileUrl", PROFILE, "monitor", false));
+
+        assertThat(response.get("taskName").asText()).isEqualTo("作者_旅行__记录_的作品");
+        assertThat(response.get("monitor").asBoolean()).isFalse();
+        verify(collectDataService).saveCollectData(argThat(
+                task -> "作者_旅行__记录_的作品".equals(task.getTaskname())), eq(false));
         verifyNoInteractions(quartzTaskService);
     }
 
@@ -125,19 +147,22 @@ class StreamVaultMcpToolsTest {
         assertThat(response.get("initialFetchLimit").asInt()).isEqualTo(100);
         assertThat(response.get("runId").asText()).isEqualTo("456");
         verify(quartzTaskService).scheduleTask(any());
+        verifyNoInteractions(authorProfileService);
     }
 
     @Test
     void retainsTaskIdWhenEnqueueFailsAndTruncatesOnlyDefaultName() throws Exception {
         String longUid = "MS4" + "a".repeat(248);
+        when(authorProfileService.resolveDouyinDisplayName(longUid))
+                .thenThrow(new IllegalStateException("profile unavailable"));
         mockSuccessfulSave();
         when(collectEnqueueService.enqueueManual(123)).thenThrow(new IllegalStateException("queue unavailable"));
 
-        JsonNode response = success(Map.of("profileUrl", "https://douyin.com/user/" + longUid));
+        JsonNode response = success(Map.of("profileUrl", "https://douyin.com/user/" + longUid, "monitor", false));
 
         assertThat(response.get("taskId").asInt()).isEqualTo(123);
         assertThat(response.get("authorUid").asText()).isEqualTo(longUid);
-        assertThat(response.get("taskName").asText()).hasSize(100);
+        assertThat(response.get("taskName").asText()).isEqualTo("抖音作者的作品");
         assertThat(response.get("status").asText()).isEqualTo("ENQUEUE_FAILED");
         assertThat(response.get("runId").isNull()).isTrue();
         verifyNoInteractions(quartzTaskService);
@@ -168,7 +193,7 @@ class StreamVaultMcpToolsTest {
         Map<String, Object> arguments = new HashMap<>(Map.of("profileUrl", PROFILE));
         arguments.put(key, value);
         assertToolError(arguments, "INVALID_ARGUMENT");
-        verifyNoInteractions(collectDataService, collectEnqueueService, quartzTaskService);
+        verifyNoInteractions(collectDataService, collectEnqueueService, quartzTaskService, authorProfileService);
     }
 
     private static Stream<Arguments> invalidArguments() {

@@ -4,7 +4,7 @@
 
 ## 工具
 
-`submit_douyin_author` 接收一个抖音作者主页，在现有 `/mcp` 端点使用同一个 MCP 令牌。一次调用创建或定位一个作者「作品」收藏任务。新建任务后立即尝试将首轮抓取放入持久队列。持续监控由调用方显式选择。
+`submit_douyin_author` 接收一个抖音作者主页，在现有 `/mcp` 端点使用同一个 MCP 令牌。一次调用创建或定位一个作者「作品」收藏任务。新建任务后立即尝试将首轮抓取放入持久队列。默认启用持续监控。
 
 使用独立工具名可以让客户端用不同的参数和描述区分作者收藏与单作品下载。作者收藏复用现有的收藏任务去重、持久队列、作品下载和监控调度。
 
@@ -13,16 +13,15 @@
 | 字段 | 类型 | 必填 | 约束与默认值 |
 | --- | --- | --- | --- |
 | `profileUrl` | string | 是 | 最多 2048 字符。接收 `https://www.douyin.com/user/<secUid>` 或 `https://douyin.com/user/<secUid>`。校验 HTTPS、主机和路径后直接提取 `secUid`，保留大小写。普通分享追踪参数会被忽略，出现 `modal_id` 时返回无效主页错误。 |
-| `taskName` | string | 否 | 去除首尾空白后 1–100 字符。默认用 `抖音作者 <secUid>`，超过 100 字符时截断任务名，不修改 `secUid`。 |
+| `taskName` | string | 否 | 去除首尾空白后 1–100 字符。省略时优先取已保存的作者昵称，其次查现有抖音作者资料接口。昵称会清理路径字符并限制长度，后缀为 `的作品`。无法取得可用昵称时使用 `抖音作者的作品`。 |
 | `initialFetchLimit` | integer | 否 | 默认 `20`，范围 `1–100`。映射到收藏任务的首次抓取上限 `omaxcur`。这是首轮抓取限制。后续监控按站点现有增量策略运行。 |
-| `monitor` | boolean | 否 | 默认 `false`，执行一轮。传 `true` 时启用持续监控，沿用后台全局收藏调度。 |
+| `monitor` | boolean | 否 | 默认 `true`，按后台全局收藏调度持续抓取。传 `false` 时只执行首轮。 |
 
 ```json
 {
   "profileUrl": "https://www.douyin.com/user/MS4wLjABAAAA-example",
-  "taskName": "示例作者",
-  "initialFetchLimit": 20,
-  "monitor": false
+  "taskName": "示例作者的作品",
+  "initialFetchLimit": 20
 }
 ```
 
@@ -49,8 +48,8 @@ MCP 输入 Schema 允许表中的四个字段。未知参数和显式 `null` 返
   "authorUid": "MS4wLjABAAAA-example",
   "taskName": "示例作者",
   "initialFetchLimit": 20,
-  "monitor": false,
-  "monitorStatus": "OFF",
+  "monitor": true,
+  "monitorStatus": "SCHEDULED",
   "status": "QUEUED",
   "runId": "456"
 }
@@ -70,4 +69,4 @@ MCP 输入 Schema 允许表中的四个字段。未知参数和显式 `null` 返
 - MCP 列出 `submit_douyin_author`，客户端只填一个合法 `profileUrl` 就能创建任务和提交首轮抓取。
 - 普通追踪参数不会产生第二个任务。重复提交可定位原任务，且不生成第二次运行。
 - 错误平台、作品路径、带作品 `modal_id` 的链接、短链与越界参数在创建任务前被拒绝。
-- 默认提交只触发一轮。启用监控时可验证后台登记的定时调度。全局暂停、入队失败和监控注册失败分别通过返回字段识别。
+- 默认提交首轮抓取并登记定时调度。显式传 `monitor: false` 时仅提交首轮。全局暂停、入队失败和监控注册失败分别通过返回字段识别。

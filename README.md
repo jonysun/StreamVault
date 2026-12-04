@@ -219,7 +219,7 @@ javascript:(function(){
 
 后端提供 Streamable HTTP MCP 端点：`http(s)://<StreamVault 地址>/mcp`。在后台“系统配置”页生成 MCP 独立令牌；客户端请求需设置 `Authorization: Bearer <token>`。令牌只在生成/轮换时显示一次，数据库仅保存 SHA-256 摘要；撤销会立即关闭 MCP 访问。
 
-提供 `search_media`、`recent_processing_history`、`submit_download` 和 `submit_douyin_author`。抖音作者工具必填 `profileUrl`，默认抓取最多 20 个作品并执行一轮。可传 `monitor: true` 使用站点的全局收藏调度。字段、状态和错误码见[抖音作者接口契约](docs/superpowers/specs/2026-11-30-douyin-author-mcp-design.md)。提交下载或作者收藏会触发真实网络访问和存储写入，只在用户明确要求时调用。工具响应不包含媒体源 URL 或处理日志，以减少泄露签名参数的风险。当前服务实现 MCP 2026-07-28 无状态协议；连接前请确认客户端支持该协议版本。
+提供 `search_media`、`recent_processing_history`、`submit_download` 和 `submit_douyin_author`。抖音作者工具必填 `profileUrl`，首轮默认抓取最多 20 个作品，并按站点的全局收藏调度持续监控。传 `monitor: false` 时只执行首轮。字段、状态和错误码见[抖音作者接口契约](docs/superpowers/specs/2026-11-30-douyin-author-mcp-design.md)。提交下载或作者收藏会触发真实网络访问和存储写入，只在用户明确要求时调用。工具响应不包含媒体源 URL 或处理日志，以减少泄露签名参数的风险。当前服务实现 MCP 2026-07-28 无状态协议；连接前请确认客户端支持该协议版本。
 ## 🙏 致谢
 
 项目参考及使用了以下优秀的开源项目：

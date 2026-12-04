@@ -1,6 +1,8 @@
 package com.flower.spirit.web.mcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -23,9 +25,12 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import com.alibaba.fastjson.JSONObject;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.flower.spirit.service.AuthorProfileService;
 import com.flower.spirit.service.CollectJobWorker;
+import com.flower.spirit.service.DouyinProfileGateway;
 import com.flower.spirit.service.McpTokenService;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -36,7 +41,9 @@ class DouyinAuthorMcpSmokeTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired Scheduler scheduler;
     @Autowired McpTokenService tokens;
+    @Autowired AuthorProfileService authorProfiles;
     @MockitoBean CollectJobWorker worker;
+    @MockitoBean DouyinProfileGateway profileGateway;
 
     private final ObjectMapper json = new ObjectMapper();
     private final HttpClient client = HttpClient.newHttpClient();
@@ -54,20 +61,34 @@ class DouyinAuthorMcpSmokeTest {
         JsonNode definitions = rpc(token, "tools/list", Map.of()).path("result").path("tools");
         assertThat(definitions.findValuesAsText("name")).contains("submit_douyin_author");
         String profile = "https://www.douyin.com/user/MS4SmokeFixture";
-        JsonNode first = call(token, Map.of("profileUrl", profile));
+        authorProfiles.upsertAuthor("抖音", "MS4SmokeFixture", null, "本地作者昵称", null, null, null);
+        JsonNode first = call(token, Map.of("profileUrl", profile, "monitor", false));
         assertThat(first.path("status").asText()).isEqualTo("QUEUED");
+        assertThat(first.path("monitorStatus").asText()).isEqualTo("OFF");
         int taskId = first.path("taskId").asInt();
+        assertThat(first.path("taskName").asText()).isEqualTo("本地作者昵称的作品");
+        assertThat(jdbc.queryForObject("SELECT taskname FROM biz_collect_data WHERE id = ?", String.class, taskId))
+                .isEqualTo("本地作者昵称的作品");
         assertThat(jdbc.queryForObject("SELECT omaxcur FROM biz_collect_data WHERE id = ?", Integer.class, taskId))
                 .isEqualTo(20);
         assertThat(scheduler.checkExists(TriggerKey.triggerKey("trigger-" + taskId, "collect"))).isFalse();
-        JsonNode duplicate = call(token, Map.of("profileUrl", profile + "?share=2", "monitor", true));
+        JsonNode duplicate = call(token, Map.of("profileUrl", profile + "?share=2"));
         assertThat(duplicate.path("status").asText()).isEqualTo("ALREADY_EXISTS");
         assertThat(duplicate.path("taskId").asInt()).isEqualTo(taskId);
+        assertThat(duplicate.path("monitor").asBoolean()).isFalse();
+        assertThat(scheduler.checkExists(TriggerKey.triggerKey("trigger-" + taskId, "collect"))).isFalse();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM biz_collect_run WHERE collect_task_id = ?", Integer.class,
                 taskId)).isEqualTo(1);
 
-        JsonNode monitored = call(token, Map.of("profileUrl", profile + "2", "monitor", true, "initialFetchLimit", 12));
+        verifyNoInteractions(profileGateway);
+        JSONObject upstreamProfile = new JSONObject();
+        upstreamProfile.put("sec_uid", "MS4SmokeFixture2");
+        upstreamProfile.put("nickname", "远程作者昵称");
+        when(profileGateway.fetchProfileUser("MS4SmokeFixture2")).thenReturn(upstreamProfile);
+        JsonNode monitored = call(token, Map.of("profileUrl", profile + "2", "initialFetchLimit", 12));
+        assertThat(monitored.path("taskName").asText()).isEqualTo("远程作者昵称的作品");
         assertThat(monitored.path("status").asText()).isEqualTo("QUEUED");
+        assertThat(monitored.path("monitor").asBoolean()).isTrue();
         assertThat(monitored.path("monitorStatus").asText()).isEqualTo("SCHEDULED");
         assertThat(scheduler.getTrigger(TriggerKey.triggerKey("trigger-" + monitored.path("taskId").asInt(), "collect")))
                 .isInstanceOf(CronTrigger.class);

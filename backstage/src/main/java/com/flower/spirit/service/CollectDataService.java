@@ -322,7 +322,7 @@ public class CollectDataService {
 		return new AjaxEntity(Global.ajax_success, "数据获取成功", page);
     }
 
-	private CollectDataEntity findDuplicateCollectTask(String platform, String originalAddress) {
+	public CollectDataEntity findDuplicateCollectTask(String platform, String originalAddress) {
 		String platformKey = normalizeCollectPlatform(platform);
 		return collectdDataDao.findByNormalizedOriginalAddress(originalAddress).stream()
 				.filter(existing -> platformKey.equals(normalizeCollectPlatform(existing.getPlatform())))
